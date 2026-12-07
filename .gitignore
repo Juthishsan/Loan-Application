@@ -1,0 +1,22 @@
+# Dependencies & builds
+node_modules/
+skmt-backend/node_modules/
+skmt-finance/node_modules/
+skmt-finance/dist/
+
+# Environment & credentials (NEVER commit these)
+.env
+.env.*
+!.env.example
+skmt-backend/.env
+skmt-backend/.env.*
+!skmt-backend/.env.example
+skmt-finance/.env
+skmt-finance/.env.*
+service-account.json
+skmt-backend/service-account.json
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.log

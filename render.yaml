@@ -1,0 +1,54 @@
+services:
+  - type: web
+    name: skmt-finance-backend
+    runtime: node
+    rootDir: backend
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: FRONTEND_URL
+        sync: false
+      - key: GOOGLE_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: SHEET_ID
+        sync: false
+      - key: DRIVE_FOLDER_ID
+        sync: false
+      - key: DAILY_SHEET_ID
+        sync: false
+      - key: DAILY_TEMPLATE_TAB
+        value: FROMT
+      - key: MONTHLY_SHEET_ID
+        sync: false
+      - key: LATEFEE_SHEET_ID
+        sync: false
+      - key: DL_SHEET_ID
+        sync: false
+      - key: DL_INTEREST_SHEET_ID
+        sync: false
+      - key: LOGIN_NAME
+        sync: false
+      - key: LOGIN_ID
+        sync: false
+      - key: LOGIN_PASSWORD
+        sync: false
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: RESET_KEY
+        sync: false
+      - key: SMTP_HOST
+        value: smtp.gmail.com
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+      - key: RESET_EMAIL
+        sync: false

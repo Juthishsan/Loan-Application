@@ -1,0 +1,967 @@
+import { useState, useEffect, useId } from "react";
+import { lookupCustomer, savePayment, deletePayment } from "../services/api.js";
+
+
+const A = ["","One","Two","Three","Four","Five","Six","Seven","Eight","Nine","Ten","Eleven","Twelve","Thirteen","Fourteen","Fifteen","Sixteen","Seventeen","Eighteen","Nineteen"];
+const B = ["","","Twenty","Thirty","Forty","Fifty","Sixty","Seventy","Eighty","Ninety"];
+const two = (n) => (n < 20 ? A[n] : B[Math.floor(n / 10)] + (n % 10 ? " " + A[n % 10] : ""));
+const words = (n) => {
+  n = Math.floor(n);
+  if (!n) return "";
+  const p = [], cr = Math.floor(n / 1e7), lk = Math.floor(n / 1e5) % 100, th = Math.floor(n / 1e3) % 100, hu = Math.floor(n / 100) % 10, r = n % 100;
+  if (cr) p.push(two(cr) + " Crore");
+  if (lk) p.push(two(lk) + " Lakh");
+  if (th) p.push(two(th) + " Thousand");
+  if (hu) p.push(A[hu] + " Hundred");
+  if (r) p.push(two(r));
+  return p.join(" ") + " Rupees Only";
+};
+
+const num = (v) => parseFloat(v) || 0;
+const inr = (v) => "₹ " + num(v).toLocaleString("en-IN");
+const today = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+const dmy = (iso) => { if (!iso) return "—"; const [y, m, d] = iso.split("-"); return `${d}.${m}.${y.slice(2)}`; };
+const daysBetween = (payIso, dueIso) => { const t = (x) => { const [y, m, d] = x.split("-").map(Number); return Date.UTC(y, m - 1, d); }; return Math.round((t(payIso) - t(dueIso)) / 864e5); };
+const getLast = () => { try { return Number(localStorage.getItem("skmt-last-rno")) || 0; } catch { return 0; } };
+
+function Field({ en, ta, children, wide, badge }) {
+  const id = useId();
+  return (
+    <div className={`field-group ${wide ? "wide" : ""}`}>
+      <div className="field-label-row">
+        <label htmlFor={id} className="field-lbl">
+          <span className="field-en">{en}</span>
+          <span className="field-ta" lang="ta">{ta}</span>
+        </label>
+        {badge && <span className="field-badge">{badge}</span>}
+      </div>
+      <div id={id} className="field-control">
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function Receipt({ d }) {
+  const row = (ta, en, v, cls = "") => (
+    <div className={`receipt-table-row ${cls}`}>
+      <div className="r-item">
+        <span className="r-ta" lang="ta">{ta}</span>
+        <span className="r-en">{en}</span>
+      </div>
+      <div className="r-val">{v ? inr(v) : "—"}</div>
+    </div>
+  );
+
+  return (
+    <div className="receipt-container">
+      <div className="receipt-paper">
+        <div className="receipt-sawtooth-top" />
+        
+        {/* Header */}
+        <div className="receipt-header">
+          <div className="receipt-seal-wrap">
+            <img src="/skmt-logo.png" alt="SKMT Logo" className="receipt-seal-img" />
+          </div>
+          <div className="receipt-voucher-meta">
+            <div className="receipt-badge-title">HIRE PURCHASE RECEIPT</div>
+            <div className="receipt-meta-line">
+              <span>HP No:</span> <b>{d.hp || "—"}</b>
+            </div>
+            <div className="receipt-meta-line highlight">
+              <span>Receipt No:</span> <b>{d.rno || "—"}</b>
+            </div>
+          </div>
+        </div>
+
+        {/* Customer & Loan Meta */}
+        <div className="receipt-info-grid">
+          <div className="r-info-item">
+            <span className="r-info-label" lang="ta">தேதி / Date</span>
+            <span className="r-info-val mono">{dmy(d.date)}</span>
+          </div>
+          <div className="r-info-item">
+            <span className="r-info-label" lang="ta">தவணை / Inst No.</span>
+            <span className="r-info-val highlight-sno">#{d.sno || "—"}</span>
+          </div>
+          <div className="r-info-item full">
+            <span className="r-info-label" lang="ta">பெயர் / Name</span>
+            <span className="r-info-val bold">{d.name || "—"}</span>
+          </div>
+          <div className="r-info-item">
+            <span className="r-info-label" lang="ta">ஊர் / Place</span>
+            <span className="r-info-val">{d.place || "—"}</span>
+          </div>
+          <div className="r-info-item">
+            <span className="r-info-label" lang="ta">வண்டி எண் / Vehicle</span>
+            <span className="r-info-val mono">{d.vehicleNo || "—"}</span>
+          </div>
+        </div>
+
+        {/* Amounts Table */}
+        <div className="receipt-table">
+          <div className="receipt-table-head">
+            <span>விபரம் / Particulars</span>
+            <span>தொகை / Amount</span>
+          </div>
+          {row("அசல் வரவு", "Principal (Asal)", d.principal)}
+          {row("வட்டி வரவு", "Interest (Vatti)", d.interest)}
+          {row("அசல் + வட்டி", "Due Amount", d.asalVatti, "subtotal-row")}
+          {row("C.C. அபராதம்", "Late Fee (Penalty)", d.cc)}
+          <div className="receipt-total-row">
+            <div className="tot-lbl">
+              <span lang="ta">மொத்தம்</span>
+              <small>TOTAL RECEIVED</small>
+            </div>
+            <div className="tot-val">{d.total ? inr(d.total) : "₹ 0"}</div>
+          </div>
+        </div>
+
+        {/* Amount in words */}
+        <div className="receipt-words-box">
+          <span className="words-prefix" lang="ta">ரூபாய்:</span>
+          <span className="words-text">{words(d.total) || "Zero Rupees Only"}</span>
+        </div>
+
+        {/* Signatures */}
+        <div className="receipt-signatures">
+          <div className="sig-block">
+            <div className="sig-line" />
+            <span lang="ta">செலுத்துபவர்</span>
+            <small>Customer Sign</small>
+          </div>
+          <div className="sig-block right">
+            <div className="sig-line" />
+            <span lang="ta">வசூலிப்பவர்</span>
+            <small>Cashier / Manager</small>
+          </div>
+        </div>
+
+        <div className="receipt-footer-note">
+          Hire Purchase Receipt · SKMT Sivagiri · Thank you
+        </div>
+
+        <div className="receipt-sawtooth-bottom" />
+      </div>
+    </div>
+  );
+}
+
+function Toast({ toast, onClose }) {
+  if (!toast) return null;
+  const isSuccess = toast.type === "success";
+  const isError = toast.type === "error";
+  const isWarning = toast.type === "warning";
+
+  return (
+    <div className={`toast-wrapper ${toast.type}`}>
+      <div className="toast-card">
+        <div className="toast-icon-circle">
+          {isSuccess && (
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+              <polyline points="22 4 12 14.01 9 11.01" />
+            </svg>
+          )}
+          {isError && (
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="10" />
+              <line x1="12" y1="8" x2="12" y2="12" />
+              <line x1="12" y1="16" x2="12.01" y2="16" />
+            </svg>
+          )}
+          {isWarning && (
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
+              <line x1="12" y1="9" x2="12" y2="13" />
+              <line x1="12" y1="17" x2="12.01" y2="17" />
+            </svg>
+          )}
+        </div>
+        <div className="toast-body">
+          <div className="toast-title-text">{toast.title}</div>
+          <div className="toast-msg-text">{toast.message}</div>
+          {toast.details && <div className="toast-details-text">{toast.details}</div>}
+        </div>
+        <button
+          type="button"
+          className="toast-dismiss-btn"
+          onClick={onClose}
+          aria-label="Dismiss notification"
+          title="Dismiss"
+        >
+          ✕
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function DeleteConfirmModal({ target, hp, onConfirm, onCancel, busy }) {
+  if (!target) return null;
+
+  return (
+    <div className="modal-overlay" onClick={onCancel}>
+      <div className="modal-dialog" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-top">
+          <div className="modal-icon-wrap">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 6h18" />
+              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+              <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+              <line x1="10" y1="11" x2="10" y2="17" />
+              <line x1="14" y1="11" x2="14" y2="17" />
+            </svg>
+          </div>
+          <div>
+            <h3 className="modal-heading">Delete Receipt #{target.rno}?</h3>
+            <p className="modal-subheading">HP Loan #{hp} · Installment #{target.sno}</p>
+          </div>
+          <button type="button" className="modal-close-x" onClick={onCancel} disabled={busy} title="Close">
+            ✕
+          </button>
+        </div>
+
+        <div className="modal-body-content">
+          <div className="modal-meta-grid">
+            <div className="modal-meta-cell">
+              <span className="mm-label">RECEIPT NUMBER</span>
+              <span className="mm-value mono">#{target.rno}</span>
+            </div>
+            <div className="modal-meta-cell">
+              <span className="mm-label">PAY DATE</span>
+              <span className="mm-value">{target.payDate || "—"}</span>
+            </div>
+            <div className="modal-meta-cell">
+              <span className="mm-label">PRINCIPAL (ASAL)</span>
+              <span className="mm-value mono text-blue">{target.dflt ? inr(target.dflt) : "₹ 0"}</span>
+            </div>
+            <div className="modal-meta-cell">
+              <span className="mm-label">BALANCE AFTER</span>
+              <span className="mm-value mono font-semibold">{target.balance ? inr(target.balance) : "₹ 0"}</span>
+            </div>
+          </div>
+
+          <div className="modal-alert-box">
+            <span className="alert-box-icon">⚠️</span>
+            <div className="alert-box-text">
+              <b>Permanent Removal:</b> This receipt will be completely wiped from the <b>HP sheet</b>, <b>Daily Accounts book</b>, <b>Asal & Vatti monthly sheet</b>, and <b>Late fees sheet</b>.
+            </div>
+          </div>
+        </div>
+
+        <div className="modal-footer-btns">
+          <button
+            type="button"
+            className="btn-modal-cancel"
+            onClick={onCancel}
+            disabled={busy}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn-modal-confirm-delete"
+            onClick={onConfirm}
+            disabled={busy}
+          >
+            {busy ? (
+              <>
+                <span className="spinner-inline" />
+                <span>Removing from sheets...</span>
+              </>
+            ) : (
+              <>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M3 6h18" />
+                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+                  <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                </svg>
+                <span>Yes, Delete Receipt</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
+  const [hp, setHp] = useState("");
+  const [c, setC] = useState(null);
+  const [f, setF] = useState({
+    receiptNo: getLast() ? String(getLast() + 1) : "",
+    date: today(),
+    place: "",
+    principal: "",
+    interest: "",
+    cc: "",
+    mode: "Cash",
+  });
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState({ t: "", ok: false });
+  const [session, setSession] = useState(0);
+  const [ccManual, setCcManual] = useState(null);
+  const [showHistory, setShowHistory] = useState(false);
+  const [mobileReceiptTab, setMobileReceiptTab] = useState(false);
+  const [toast, setToast] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+
+  const showToast = (type, title, message, details = "") => {
+    setToast({ type, title, message, details, id: Date.now() });
+    setMsg({ t: message, ok: type !== "error" });
+  };
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => {
+      setToast(null);
+    }, toast.type === "error" ? 8000 : 6000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  const set = (k) => (e) => setF((p) => ({ ...p, [k]: e.target.value }));
+  const money = (k) => (e) => setF((p) => ({ ...p, [k]: e.target.value.replace(/[^0-9.]/g, "") }));
+
+  const load = async (code) => {
+    const d = await lookupCustomer(code);
+    setC(d);
+    setCcManual(null);
+    setF((p) => ({
+      ...p,
+      place: d.address || "",
+      principal: String(d.scheduled.principal || ""),
+      interest: String(d.scheduled.interest || ""),
+      cc: "",
+    }));
+  };
+
+  const search = async () => {
+    if (!hp.trim()) {
+      showToast("error", "Input Required", "Please enter an HP number (e.g. 550 or HP-550)");
+      return;
+    }
+    setBusy(true);
+    setMsg({ t: "", ok: false });
+    try {
+      await load(hp.trim());
+    } catch (e) {
+      setC(null);
+      showToast("error", "Customer Not Found", e.message || "No Google Sheet found for this HP number");
+    }
+    setBusy(false);
+  };
+
+  const rule = c?.rule || { grace: 5, rate: 10 };
+  const diff = c?.nextDueDate ? daysBetween(f.date, c.nextDueDate) : -1;
+  const daysLate = diff >= 0 ? diff + 1 : 0;
+  const autoCc = daysLate > rule.grace ? daysLate * rule.rate : 0;
+  const cc = ccManual !== null ? num(ccManual) : autoCc;
+  const principal = num(f.principal);
+  const interest = num(f.interest);
+  const asalVatti = principal + interest;
+  const total = asalVatti + cc;
+  const balanceAfter = c ? Math.max(0, c.balance - principal) : 0;
+
+  const save = async (e) => {
+    e.preventDefault();
+    let t = "";
+    if (!c) t = "Please search and select a customer HP number first.";
+    else if (!c.next) t = "All installment rows in this customer's sheet are filled.";
+    else if (!f.date) t = "Please select the payment date.";
+    else if (!f.receiptNo) t = "Receipt number (R.NO) is required.";
+    else if (total <= 0) t = "Please enter principal and interest amount.";
+    else if (Math.round(principal * 100) > Math.round(c.balance * 100)) t = `Principal (₹${principal}) cannot exceed the balance (₹${c.balance}).`;
+
+    if (t) {
+      showToast("error", "Validation Failed", t);
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const r = await savePayment({
+        hpNo: hp.trim(),
+        receiptNo: f.receiptNo,
+        date: f.date,
+        principal,
+        interest,
+        cc,
+        mode: f.mode,
+      });
+
+      try {
+        localStorage.setItem("skmt-last-rno", String(Number(f.receiptNo) || 0));
+      } catch {}
+
+      setSession((s) => s + total);
+      const savedRno = f.receiptNo;
+      await load(hp.trim());
+      setF((p) => ({
+        ...p,
+        receiptNo: Number(p.receiptNo) ? String(Number(p.receiptNo) + 1) : "",
+      }));
+
+      // Automatically scroll smoothly to top
+      window.scrollTo({ top: 0, behavior: "smooth" });
+
+      // Display high-impact success message
+      const hasWarnings = Boolean(r.warnings?.length);
+      showToast(
+        hasWarnings ? "warning" : "success",
+        hasWarnings ? "Payment Saved with Warnings" : "Payment Recorded Successfully!",
+        `Receipt #${savedRno} recorded in row ${r.row}. New customer balance: ${inr(r.balanceAfter)}.`,
+        hasWarnings ? r.warnings.join(" • ") : ""
+      );
+    } catch (er) {
+      showToast("error", "Payment Submission Failed", er.message || "Failed to record payment in Google Sheets");
+    }
+    setBusy(false);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    const target = deleteTarget;
+    setBusy(true);
+    setMsg({ t: "", ok: false });
+    try {
+      const r = await deletePayment(hp.trim(), target.rno);
+      setDeleteTarget(null);
+      await load(hp.trim());
+
+      const hasWarnings = Boolean(r.warnings?.length);
+      showToast(
+        hasWarnings ? "warning" : "success",
+        hasWarnings ? "Receipt Deleted with Warnings" : "Receipt Deleted Successfully!",
+        `Receipt #${target.rno} has been completely removed from all ledger sheets.`,
+        hasWarnings ? r.warnings.join(" • ") : ""
+      );
+    } catch (er) {
+      showToast("error", "Delete Failed", er.message || "Could not delete receipt from sheets");
+    }
+    setBusy(false);
+  };
+
+  const ro = (v, placeholder = "—") => (
+    <input value={v ?? ""} readOnly tabIndex={-1} className="input-readonly" placeholder={placeholder} />
+  );
+
+  const installmentPct = c && c.months ? Math.min(100, Math.round(((c.payments?.length || 0) / c.months) * 100)) : 0;
+
+  return (
+    <div className="page-wrapper">
+      {/* Toast Notification Popup */}
+      <Toast toast={toast} onClose={() => setToast(null)} />
+
+      {/* Modern Delete Confirmation Dialog */}
+      <DeleteConfirmModal
+        target={deleteTarget}
+        hp={hp.trim()}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => !busy && setDeleteTarget(null)}
+        busy={busy}
+      />
+
+      {/* Session Banner */}
+      <section className="session-bar">
+        <div className="session-left">
+          <div className="session-icon">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
+            </svg>
+          </div>
+          <div>
+            <div className="session-title">Hire Purchase (HP) Portal</div>
+            <div className="session-desc">Record HP customer installment &amp; synchronize with all 4 Google Sheets</div>
+          </div>
+        </div>
+        <div className="session-stat-card">
+          <div className="session-stat-label">TODAY'S SESSION COLLECTED</div>
+          <div className="session-stat-val mono">{inr(session)}</div>
+        </div>
+      </section>
+
+      {/* Mobile Switcher (Form vs Receipt) */}
+      <div className="mobile-view-toggle">
+        <button
+          type="button"
+          className={`toggle-btn ${!mobileReceiptTab ? "active" : ""}`}
+          onClick={() => setMobileReceiptTab(false)}
+        >
+          📝 HP Entry Form
+        </button>
+        <button
+          type="button"
+          className={`toggle-btn ${mobileReceiptTab ? "active" : ""}`}
+          onClick={() => setMobileReceiptTab(true)}
+        >
+          🧾 Receipt Preview {total > 0 && <span className="badge-dot" />}
+        </button>
+      </div>
+
+      <div className="main-grid">
+        {/* Left Column: Form & Customer Details */}
+        <div className={`form-column ${mobileReceiptTab ? "mobile-hidden" : ""}`}>
+          
+          {/* Customer Lookup Card */}
+          <div className="card glass-card">
+            <div className="card-header">
+              <div className="card-title-wrap">
+                <span className="card-icon-tag">01</span>
+                <div>
+                  <h2 className="card-title">HP Customer Lookup</h2>
+                  <p className="card-subtitle" lang="ta">HP வாடிக்கையாளர் தேடல்</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="search-bar-wrap">
+              <div className="search-input-box">
+                <span className="search-icon">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <circle cx="11" cy="11" r="8" />
+                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  </svg>
+                </span>
+                <input
+                  type="text"
+                  value={hp}
+                  onChange={(e) => {
+                    setHp(e.target.value);
+                    setC(null);
+                  }}
+                  placeholder="Enter HP Number (e.g. 550 or HP-550)"
+                  className="search-input"
+                  onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), search())}
+                />
+                {hp && (
+                  <button type="button" className="clear-btn" onClick={() => { setHp(""); setC(null); }}>
+                    ✕
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                className="btn-search"
+                onClick={search}
+                disabled={busy}
+              >
+                {busy ? (
+                  <span className="spinner-inline" />
+                ) : (
+                  <>
+                    <span>Search</span>
+                    <span className="shortcut-tag">↵</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {msg.t && (
+              <div className={`alert-banner ${msg.ok ? "alert-success" : "alert-error"}`}>
+                <span className="alert-icon">{msg.ok ? "✓" : "⚠"}</span>
+                <span>{msg.t}</span>
+              </div>
+            )}
+
+            {/* Found Customer Details */}
+            {c && (
+              <div className="customer-profile-card">
+                <div className="cust-header">
+                  <div className="cust-avatar">
+                    {(c.name || "C").charAt(0).toUpperCase()}
+                  </div>
+                  <div className="cust-main-info">
+                    <div className="cust-name-row">
+                      <span className="cust-name">{c.name}</span>
+                      <span className="cust-status-badge active">
+                        {c.status || "ACTIVE LOAN"}
+                      </span>
+                    </div>
+                    <div className="cust-sub-row">
+                      <span className="hp-pill">HP #{c.hpNo || hp}</span>
+                      {c.vehicleNo && <span className="vehicle-pill">{c.vehicleNo}</span>}
+                      {c.vehicleName && <span className="model-pill">{c.vehicleName} {c.model ? `(${c.model})` : ""}</span>}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 4 KPI Metrics */}
+                <div className="cust-kpis">
+                  <div className="kpi-card">
+                    <span className="kpi-lbl">LOAN AMOUNT</span>
+                    <span className="kpi-val mono">{inr(c.hpAmount)}</span>
+                    <span className="kpi-sub">Date: {c.hpDate || "—"}</span>
+                  </div>
+                  <div className="kpi-card highlight-kpi">
+                    <span className="kpi-lbl">CURRENT BALANCE</span>
+                    <span className="kpi-val mono alert-val">{inr(c.balance)}</span>
+                    <span className="kpi-sub">Due monthly: {c.split || inr(c.dueAmount)}</span>
+                  </div>
+                  <div className="kpi-card">
+                    <span className="kpi-lbl">INSTALLMENT</span>
+                    <span className="kpi-val mono">#{c.next?.sno || "—"}</span>
+                    <span className="kpi-sub">Next due: {c.nextDueDate ? dmy(c.nextDueDate) : "—"}</span>
+                  </div>
+                  <div className="kpi-card">
+                    <span className="kpi-lbl">PROGRESS</span>
+                    <span className="kpi-val mono">{c.payments.length} / {c.months}</span>
+                    <div className="mini-progress-track">
+                      <div className="mini-progress-bar" style={{ width: `${installmentPct}%` }} />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Address & Co-obligant details */}
+                <div className="cust-contact-grid">
+                  <div className="contact-item">
+                    <span className="contact-label">📍 ADDRESS / WORK:</span>
+                    <span className="contact-value">
+                      {c.address || "—"} {c.landmark ? `(LM: ${c.landmark})` : ""} {c.work ? `• Work: ${c.work}` : ""}
+                    </span>
+                  </div>
+                  {c.phones.length > 0 && (
+                    <div className="contact-item">
+                      <span className="contact-label">📞 PHONES:</span>
+                      <span className="contact-value">
+                        {c.phones.map((p, i) => (
+                          <a key={i} href={`tel:${p}`} className="phone-link">
+                            {p}
+                          </a>
+                        ))}
+                      </span>
+                    </div>
+                  )}
+                  {c.coName && (
+                    <div className="contact-item">
+                      <span className="contact-label">👤 CO-OBLIGANT:</span>
+                      <span className="contact-value">
+                        {c.coName} {c.coPhones?.length ? `(${c.coPhones.join(", ")})` : ""}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Past Installments Collapsible */}
+                {c.payments.length > 0 && (
+                  <div className="cust-history-box">
+                    <button
+                      type="button"
+                      className="history-toggle-btn"
+                      onClick={() => setShowHistory(!showHistory)}
+                    >
+                      <span>Past Payment History ({c.payments.length} installments)</span>
+                      <span>{showHistory ? "▲ Hide" : "▼ Show"}</span>
+                    </button>
+                    {showHistory && (
+                      <div className="history-table-wrap">
+                        <table className="modern-table history-table">
+                          <thead>
+                            <tr>
+                              <th style={{ width: "45px" }}>S.No</th>
+                              <th>Due Date</th>
+                              <th>Due Amt</th>
+                              <th>R.No</th>
+                              <th>Pay Date</th>
+                              <th>Principal</th>
+                              <th>Balance</th>
+                              <th>Penalty</th>
+                              <th style={{ width: "85px", textAlign: "center" }}>Action</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {c.payments.slice(-5).map((p, i, arr) => (
+                              <tr key={p.row}>
+                                <td><span className="sno-tag">#{p.sno}</span></td>
+                                <td>{p.dueDate}</td>
+                                <td className="mono">{p.dueAmt}</td>
+                                <td><b className="rno-badge">{p.rno}</b></td>
+                                <td>{p.payDate}</td>
+                                <td className="mono">{p.dflt}</td>
+                                <td className="mono font-semibold">{p.balance}</td>
+                                <td className="mono">{p.penalty || "0"}</td>
+                                <td style={{ textAlign: "center" }}>
+                                  {i === arr.length - 1 && (
+                                    <button
+                                      type="button"
+                                      className="btn-delete-receipt"
+                                      onClick={() => setDeleteTarget(p)}
+                                      disabled={busy}
+                                      title={`Delete latest receipt #${p.rno}`}
+                                    >
+                                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                        <path d="M3 6h18" />
+                                        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+                                        <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                                        <line x1="10" y1="11" x2="10" y2="17" />
+                                        <line x1="14" y1="11" x2="14" y2="17" />
+                                      </svg>
+                                      <span>Delete</span>
+                                    </button>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Payment Form */}
+          <form className="card glass-card" onSubmit={save} noValidate>
+            <div className="card-header">
+              <div className="card-title-wrap">
+                <span className="card-icon-tag">02</span>
+                <div>
+                  <h2 className="card-title">Hire Purchase Installment &amp; Voucher</h2>
+                  <p className="card-subtitle" lang="ta">தவணை &amp; ரசீது விவரங்கள்</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="form-sections-grid">
+              {/* Receipt & Dates */}
+              <div className="form-subheading">
+                <span>Receipt & Dates</span>
+              </div>
+              <div className="fields-grid-2">
+                <Field en="Receipt No. (R.NO)" ta="ரசீது எண்" badge="Auto-incremented">
+                  <input
+                    type="text"
+                    value={f.receiptNo}
+                    onChange={set("receiptNo")}
+                    inputMode="numeric"
+                    placeholder="e.g. 104"
+                    className="input-primary"
+                  />
+                </Field>
+
+                <Field en="Payment Date" ta="செலுத்தும் தேதி">
+                  <input
+                    type="date"
+                    value={f.date}
+                    onChange={set("date")}
+                    className="input-primary"
+                  />
+                </Field>
+
+                <Field en="Due Date" ta="நிலுவை தேதி">
+                  {ro(c?.nextDueDate ? dmy(c.nextDueDate) : "", "Load customer first")}
+                </Field>
+
+                <Field en="Current Balance" ta="தற்போதைய மீதி">
+                  {ro(c ? inr(c.balance) : "", "₹ 0")}
+                </Field>
+              </div>
+
+              {/* Amounts Breakdown */}
+              <div className="form-subheading">
+                <span>Amount Breakdown (ரூபாய் விபரம்)</span>
+              </div>
+              <div className="fields-grid-2">
+                <Field en="Asal (Principal)" ta="அசல் வரவு" badge="D.FAULT">
+                  <div className="currency-input-wrap">
+                    <span className="currency-prefix">₹</span>
+                    <input
+                      type="text"
+                      value={f.principal}
+                      onChange={money("principal")}
+                      inputMode="decimal"
+                      placeholder="0"
+                      className="input-currency"
+                    />
+                  </div>
+                </Field>
+
+                <Field en="Vatti (Interest)" ta="வட்டி வரவு" badge="INTEREST">
+                  <div className="currency-input-wrap">
+                    <span className="currency-prefix">₹</span>
+                    <input
+                      type="text"
+                      value={f.interest}
+                      onChange={money("interest")}
+                      inputMode="decimal"
+                      placeholder="0"
+                      className="input-currency"
+                    />
+                  </div>
+                </Field>
+
+                <Field en="Installment Total (Asal+Vatti)" ta="அசல் + வட்டி">
+                  <div className="calculated-pill">
+                    <span className="pill-lbl">Due Amt:</span>
+                    <span className="pill-val mono">{inr(asalVatti)}</span>
+                  </div>
+                </Field>
+
+                <Field en="C.C. Penalty (Late Fee)" ta="C.C. அபராதம்">
+                  <div className="cc-input-group">
+                    <div className="currency-input-wrap">
+                      <span className="currency-prefix">₹</span>
+                      <input
+                        type="text"
+                        value={ccManual !== null ? ccManual : autoCc ? String(autoCc) : ""}
+                        onChange={(e) => setCcManual(e.target.value.replace(/[^0-9.]/g, ""))}
+                        inputMode="decimal"
+                        placeholder="0"
+                        className="input-currency"
+                      />
+                    </div>
+                    {ccManual !== null && (
+                      <button
+                        type="button"
+                        className="btn-auto-cc"
+                        onClick={() => setCcManual(null)}
+                        title="Reset to rule-calculated penalty"
+                      >
+                        Reset Auto
+                      </button>
+                    )}
+                  </div>
+                </Field>
+              </div>
+
+              {/* Late fee info strip */}
+              <div className="late-fee-status-strip">
+                <div className="late-fee-icon">⏱</div>
+                <div className="late-fee-text">
+                  {!c ? (
+                    <span>Customer not loaded yet.</span>
+                  ) : diff < 0 ? (
+                    <span className="text-success">Paid before due date — No penalty applicable.</span>
+                  ) : daysLate <= rule.grace ? (
+                    <span className="text-info">
+                      Day {daysLate} (Due date = Day 1): <b>Within {rule.grace}-day grace period</b> — No penalty.
+                    </span>
+                  ) : (
+                    <span className="text-warning">
+                      Day {daysLate} (Due date = Day 1): <b>{daysLate} days × ₹{rule.rate} = {inr(daysLate * rule.rate)}</b> late fee applied.
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Payment Mode */}
+              <div className="payment-mode-section">
+                <label className="field-lbl">
+                  <span className="field-en">Payment Mode</span>
+                  <span className="field-ta" lang="ta">பணம் செலுத்தும் முறை</span>
+                </label>
+                <div className="mode-toggle-group">
+                  <button
+                    type="button"
+                    className={`mode-btn ${f.mode === "Cash" ? "active" : ""}`}
+                    onClick={() => setF((p) => ({ ...p, mode: "Cash" }))}
+                  >
+                    <span className="mode-icon">💵</span>
+                    <span>Cash (ரொக்கம்)</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`mode-btn ${f.mode === "A/C" ? "active" : ""}`}
+                    onClick={() => setF((p) => ({ ...p, mode: "A/C" }))}
+                  >
+                    <span className="mode-icon">🏦</span>
+                    <span>Bank A/C (வங்கி கணக்கு)</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Big Total Summary Box */}
+            <div className="total-highlight-card">
+              <div className="total-top-row">
+                <div className="total-left-label">
+                  <span className="tot-main-lbl">Total Received</span>
+                  <span className="tot-ta-lbl" lang="ta">மொத்த வரவு தொகை</span>
+                </div>
+                <div className="total-big-figure mono">{inr(total)}</div>
+              </div>
+              <div className="total-words-row">
+                <span className="words-icon">🗣</span>
+                <span className="words-content">{words(total) || "Zero Rupees Only"}</span>
+              </div>
+              {c && (
+                <div className="total-sub-meta">
+                  <span>Balance Before: <b>{inr(c.balance)}</b></span>
+                  <span>→</span>
+                  <span>Balance After: <b className="highlight-balance">{inr(balanceAfter)}</b></span>
+                </div>
+              )}
+            </div>
+
+            {/* Actions */}
+            <div className="form-action-bar">
+              <button
+                type="submit"
+                className="btn-primary-action"
+                disabled={busy}
+              >
+                {busy ? (
+                  <>
+                    <span className="spinner-inline" />
+                    <span>Synchronizing Sheets…</span>
+                  </>
+                ) : (
+                  <>
+                    <span>💾 Save to Google Sheets</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                className="btn-secondary-action"
+                onClick={() => window.print()}
+              >
+                <span>🖨 Print Receipt</span>
+              </button>
+            </div>
+          </form>
+        </div>
+
+        {/* Right Column: Receipt Preview */}
+        <aside className={`receipt-column ${!mobileReceiptTab ? "mobile-hidden-receipt" : ""}`}>
+          <div className="sticky-wrapper">
+            <div className="receipt-column-header">
+              <div className="r-col-title">
+                <span>🧾 Official Receipt Preview</span>
+                <span className="live-preview-pill">Live Preview</span>
+              </div>
+              <button
+                type="button"
+                className="btn-print-mini"
+                onClick={() => window.print()}
+                title="Print this receipt directly"
+              >
+                🖨 Print
+              </button>
+            </div>
+
+            <Receipt
+              d={{
+                hp,
+                rno: f.receiptNo,
+                date: f.date,
+                name: c?.name,
+                place: f.place,
+                vehicleNo: c?.vehicleNo,
+                sno: c?.next?.sno,
+                principal,
+                interest,
+                asalVatti,
+                cc,
+                total,
+              }}
+            />
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}
