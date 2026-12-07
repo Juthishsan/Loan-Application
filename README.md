@@ -5,8 +5,8 @@ Hire Purchase (HP), Daily Loan (DL), Daily Cash Book, Monthly Asal & Vatti, and 
 ## Project Structure
 
 ```
-skmt-finance-app/
-├── skmt-backend/                 # Node.js + Express REST API (port 4000)
+Loan-Application/
+├── backend/                      # Node.js + Express REST API (port 4000)
 │   ├── src/
 │   │   ├── middleware/
 │   │   │   └── auth.js           # Token auth, rate limiting, email OTP reset
@@ -18,40 +18,45 @@ skmt-finance-app/
 │   │   │   └── sheetmap.js       # Hire Purchase (HP) customer sheet parser
 │   │   └── server.js             # Express server & API routes
 │   ├── .env                      # Google Sheet IDs, Auth & SMTP credentials
+│   ├── .env.example              # Environment variable template
 │   ├── service-account.json      # Google Service Account key
 │   └── package.json
 │
-└── skmt-finance/                 # React + Vite Frontend (port 5173)
-    ├── public/
-    │   └── skmt-logo.png         # Official SKMT logo
-    ├── src/
-    │   ├── components/
-    │   │   └── Shell.jsx         # Auth guard, navbar, mobile nav & routing
-    │   ├── pages/
-    │   │   ├── HirePurchase.jsx  # Hire Purchase (HP) payment & receipt
-    │   │   ├── DailyLoan.jsx     # Daily Loan (DL) close & renewal
-    │   │   ├── DailyBook.jsx     # Daily cash book & bag cash entry
-    │   │   ├── Monthly.jsx       # Monthly Asal + Vatti summary
-    │   │   ├── LateFees.jsx      # Monthly Late Fees (C.C.) ledger
-    │   │   └── Login.jsx         # Sign In & Email OTP Forgot Password
-    │   ├── services/
-    │   │   └── api.js            # Authenticated fetch API client
-    │   ├── styles/
-    │   │   └── styles.css        # Design system & responsive styles
-    │   └── main.jsx              # React entry point
-    ├── index.html
-    ├── package.json
-    └── vite.config.js
+├── app/                          # React + Vite Frontend (port 5173)
+│   ├── public/
+│   │   └── skmt-logo.png         # Official SKMT logo
+│   ├── src/
+│   │   ├── components/
+│   │   │   └── Shell.jsx         # Auth guard, navbar, mobile nav & routing
+│   │   ├── pages/
+│   │   │   ├── HirePurchase.jsx  # Hire Purchase (HP) payment & receipt
+│   │   │   ├── DailyLoan.jsx     # Daily Loan (DL) close & renewal
+│   │   │   ├── DailyBook.jsx     # Daily cash book & bag cash entry
+│   │   │   ├── Monthly.jsx       # Monthly Asal + Vatti summary
+│   │   │   ├── LateFees.jsx      # Monthly Late Fees (C.C.) ledger
+│   │   │   └── Login.jsx         # Sign In & Email OTP Forgot Password
+│   │   ├── services/
+│   │   │   └── api.js            # Authenticated fetch API client
+│   │   ├── styles/
+│   │   │   └── styles.css        # Design system & responsive styles
+│   │   └── main.jsx              # React entry point
+│   ├── index.html
+│   ├── package.json
+│   └── vite.config.js
+│
+└── render.yaml                   # Render deployment configuration
 ```
 
 ## Running Locally
 
 ```powershell
 # Terminal 1 – Backend (auto-restarts on file/.env changes)
-cd skmt-backend
+cd backend
+npm install
 npm run dev
 
 # Terminal 2 – Frontend
-cd skmt-finance
+cd app
+npm install
 npm run dev
 ```

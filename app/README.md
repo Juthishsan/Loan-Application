@@ -1,7 +1,10 @@
-# SKMT Finance – Payment Entry (frontend)
-```
+# SKMT Finance – Frontend (`app/`)
+
+React + Vite frontend for the SKMT Finance & Loan Portal.
+
+```powershell
 npm install
 npm run dev
 ```
-Open the URL shown (works on phone via the Network address). Demo HP numbers: 3000, 3001.
-Backend hook: edit `src/api.js` (savePayment, CUSTOMERS) to call your Node + Google Sheets API later.
+
+Set `VITE_API_URL` if the backend is not running on port `4000` of the same host (see `src/services/api.js`).

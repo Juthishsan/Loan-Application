@@ -183,7 +183,7 @@ export function registerAuthRoutes(app) {
       checkRateLimit(ipKey);
 
       if (!isAuthConfigured()) {
-        throw E(503, "Login credentials are not configured. Set LOGIN_ID and LOGIN_PASSWORD in skmt-backend/.env and restart the server.");
+        throw E(503, "Login credentials are not configured. Set LOGIN_ID and LOGIN_PASSWORD in backend/.env and restart the server.");
       }
 
       const loginId = String(req.body?.loginId ?? "").trim();
@@ -239,7 +239,7 @@ async function sendOtpEmail({ to, name, code }) {
   const from = (process.env.MAIL_FROM || "").trim() || `"SKMT Finance" <${user}>`;
 
   if (!user || !pass) {
-    throw E(503, "Email service is not configured. Set SMTP_USER and SMTP_PASS (e.g. Gmail App Password) in skmt-backend/.env.");
+    throw E(503, "Email service is not configured. Set SMTP_USER and SMTP_PASS (e.g. Gmail App Password) in backend/.env.");
   }
 
   const transporter = nodemailer.createTransport({
@@ -290,7 +290,7 @@ async function sendOtpEmail({ to, name, code }) {
 
       const recipient = (process.env.RESET_EMAIL || "").trim() || (creds.loginId.includes("@") ? creds.loginId : "");
       if (!recipient || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
-        throw E(400, "No valid email address found. Use an email as LOGIN_ID or set RESET_EMAIL in skmt-backend/.env.");
+        throw E(400, "No valid email address found. Use an email as LOGIN_ID or set RESET_EMAIL in backend/.env.");
       }
 
       clearFailures(ipKey);

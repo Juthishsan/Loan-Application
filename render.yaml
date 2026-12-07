@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: skmt-finance-backend
+    name: Loan-Backend
     runtime: node
     rootDir: backend
     plan: free

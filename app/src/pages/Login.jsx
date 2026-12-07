@@ -324,7 +324,7 @@ export default function Login({ configured, initialMessage, onSuccess }) {
             <div>
               <b>Credentials Not Set Yet</b>
               <p>
-                Set <code>LOGIN_ID</code> and <code>LOGIN_PASSWORD</code> in <code>skmt-backend/.env</code> and restart the backend server.
+                Set <code>LOGIN_ID</code> and <code>LOGIN_PASSWORD</code> in <code>backend/.env</code> and restart the backend server.
               </p>
             </div>
           </div>

@@ -1,20 +1,21 @@
 # Dependencies & builds
 node_modules/
-skmt-backend/node_modules/
-skmt-finance/node_modules/
-skmt-finance/dist/
+backend/node_modules/
+app/node_modules/
+dist/
+app/dist/
 
 # Environment & credentials (NEVER commit these)
 .env
 .env.*
 !.env.example
-skmt-backend/.env
-skmt-backend/.env.*
-!skmt-backend/.env.example
-skmt-finance/.env
-skmt-finance/.env.*
+backend/.env
+backend/.env.*
+!backend/.env.example
+app/.env
+app/.env.*
 service-account.json
-skmt-backend/service-account.json
+backend/service-account.json
 
 # OS / Editor
 .DS_Store
