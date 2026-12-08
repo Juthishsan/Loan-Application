@@ -1,5 +1,5 @@
 import { useState, useEffect, useId } from "react";
-import { lookupCustomer, savePayment, deletePayment } from "../services/api.js";
+import { lookupCustomer, savePayment, deletePayment, getDailySession } from "../services/api.js";
 
 
 const A = ["","One","Two","Three","Four","Five","Six","Seven","Eight","Nine","Ten","Eleven","Twelve","Thirteen","Fourteen","Fifteen","Sixteen","Seventeen","Eighteen","Nineteen"];
@@ -327,6 +327,18 @@ export default function App() {
   };
 
   useEffect(() => {
+    let cancelled = false;
+    getDailySession(today())
+      .then((res) => {
+        if (cancelled || typeof res?.hp !== "number") return;
+        setSession(res.hp);
+        saveHpSession(res.hp);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => {
       setToast(null);
@@ -408,11 +420,21 @@ export default function App() {
         localStorage.setItem("skmt-last-rno", String(Number(f.receiptNo) || 0));
       } catch {}
 
-      setSession((s) => {
-        const next = s + total;
-        saveHpSession(next);
-        return next;
-      });
+      if (f.date === today()) {
+        setSession((s) => {
+          const next = s + total;
+          saveHpSession(next);
+          return next;
+        });
+        getDailySession(today())
+          .then((res) => {
+            if (typeof res?.hp === "number") {
+              setSession(res.hp);
+              saveHpSession(res.hp);
+            }
+          })
+          .catch(() => {});
+      }
       const savedRno = f.receiptNo;
       await load(hp.trim());
       setF((p) => ({
@@ -452,6 +474,14 @@ export default function App() {
           saveHpSession(next);
           return next;
         });
+        getDailySession(today())
+          .then((res) => {
+            if (typeof res?.hp === "number") {
+              setSession(res.hp);
+              saveHpSession(res.hp);
+            }
+          })
+          .catch(() => {});
       }
       await load(hp.trim());
 

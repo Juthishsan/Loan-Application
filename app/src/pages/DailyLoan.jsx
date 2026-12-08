@@ -4,6 +4,7 @@ import {
   lookupDlCustomer,
   saveDlTransaction,
   deleteLatestDl,
+  getDailySession,
 } from "../services/api.js";
 
 const A = ["","One","Two","Three","Four","Five","Six","Seven","Eight","Nine","Ten","Eleven","Twelve","Thirteen","Fourteen","Fifteen","Sixteen","Seventeen","Eighteen","Nineteen"];
@@ -353,6 +354,19 @@ export default function DailyLoan() {
   };
 
   useEffect(() => {
+    let cancelled = false;
+    getDailySession(today())
+      .then((res) => {
+        if (cancelled || typeof res?.dlIn !== "number") return;
+        const next = { in: res.dlIn, out: res.dlOut || 0 };
+        setSessionStats(next);
+        saveDlSession(next);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(null), toast.type === "error" ? 8000 : 6000);
     return () => clearTimeout(timer);
@@ -459,11 +473,22 @@ export default function DailyLoan() {
 
       const savedIn = res.closed?.total ?? totalReceived;
       const savedOut = res.issued?.amount ?? retAmt;
-      setSessionStats((s) => {
-        const next = { in: s.in + savedIn, out: s.out + savedOut };
-        saveDlSession(next);
-        return next;
-      });
+      if (date === today()) {
+        setSessionStats((s) => {
+          const next = { in: s.in + savedIn, out: s.out + savedOut };
+          saveDlSession(next);
+          return next;
+        });
+        getDailySession(today())
+          .then((sess) => {
+            if (typeof sess?.dlIn === "number") {
+              const next = { in: sess.dlIn, out: sess.dlOut || 0 };
+              setSessionStats(next);
+              saveDlSession(next);
+            }
+          })
+          .catch(() => {});
+      }
 
       await load(c.dlLabel);
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -507,6 +532,15 @@ export default function DailyLoan() {
           return next;
         });
       }
+      getDailySession(today())
+        .then((sess) => {
+          if (typeof sess?.dlIn === "number") {
+            const next = { in: sess.dlIn, out: sess.dlOut || 0 };
+            setSessionStats(next);
+            saveDlSession(next);
+          }
+        })
+        .catch(() => {});
       await load(c.dlLabel);
       const hasWarnings = Boolean(res.warnings?.length);
       showToast(

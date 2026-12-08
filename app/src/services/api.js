@@ -90,6 +90,7 @@ export const resetPassword = (body) => post("/api/auth/reset-password", body);
 export const lookupCustomer = (hp) => call(`/api/customers/${encodeURIComponent(hp)}`);
 export const savePayment = (entry) => post("/api/payments", entry);
 export const getDaily = (iso) => call(`/api/daily/${iso}`);
+export const getDailySession = (iso) => call(`/api/daily/${iso}/session`);
 export const addDaily = (entry) => post("/api/daily", entry);
 export const setBag = (entry) => post("/api/daily/bag", entry);
 export const getMonthly = (ym) => call(`/api/monthly/${ym}`);

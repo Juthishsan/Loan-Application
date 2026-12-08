@@ -353,6 +353,28 @@ app.delete("/api/payments/:hp/:rno", async (req, res) => {
 
 /* ---------- API: daily accounts ---------- */
 const EMPTY_DAY = { exists: false, rows: [], bf: 0, totals: { received: 0, paid: 0 }, box: 0, bag: 0, ac: 0 };
+app.get("/api/daily/:date/session", async (req, res) => {
+  try {
+    const iso = isoOrThrow(req.params.date);
+    if (!DAILY_ID) return res.json({ hp: 0, dlIn: 0, dlOut: 0 });
+    const m = await monthTab(iso, false);
+    if (!m) return res.json({ hp: 0, dlIn: 0, dlOut: 0 });
+    const g = await readMonth(m.tab.title);
+    const b = parseBlocks(g).find((x) => x.iso === iso);
+    if (!b) return res.json({ hp: 0, dlIn: 0, dlOut: 0 });
+    const round = (n) => Math.round(n * 100) / 100;
+    let hp = 0, dlIn = 0, dlOut = 0;
+    for (const r of b.rows) {
+      if (/^HP-/i.test(r.particulars)) hp += r.received;
+      else if (/^DL-/i.test(r.particulars)) {
+        dlIn += r.received;
+        dlOut += r.paid;
+      }
+    }
+    res.json({ hp: round(hp), dlIn: round(dlIn), dlOut: round(dlOut) });
+  } catch (e) { fail(res, e); }
+});
+
 app.get("/api/daily/:date", async (req, res) => {
   try {
     const iso = isoOrThrow(req.params.date);
