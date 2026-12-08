@@ -23,6 +23,19 @@ const today = () => { const d = new Date(); return new Date(d.getTime() - d.getT
 const dmy = (iso) => { if (!iso) return "—"; const [y, m, d] = iso.split("-"); return `${d}.${m}.${y.slice(2)}`; };
 const daysBetween = (payIso, dueIso) => { const t = (x) => { const [y, m, d] = x.split("-").map(Number); return Date.UTC(y, m - 1, d); }; return Math.round((t(payIso) - t(dueIso)) / 864e5); };
 const getLast = () => { try { return Number(localStorage.getItem("skmt-last-rno")) || 0; } catch { return 0; } };
+const HP_SESSION_KEY = "skmt-hp-session";
+const getSavedHpSession = () => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(HP_SESSION_KEY) || "null");
+    if (raw && raw.date === today()) return Number(raw.total) || 0;
+  } catch {}
+  return 0;
+};
+const saveHpSession = (total) => {
+  try {
+    localStorage.setItem(HP_SESSION_KEY, JSON.stringify({ date: today(), total: Math.max(0, Number(total) || 0) }));
+  } catch {}
+};
 
 function Field({ en, ta, children, wide, badge }) {
   const id = useId();
@@ -301,7 +314,7 @@ export default function App() {
   });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState({ t: "", ok: false });
-  const [session, setSession] = useState(0);
+  const [session, setSession] = useState(() => getSavedHpSession());
   const [ccManual, setCcManual] = useState(null);
   const [showHistory, setShowHistory] = useState(false);
   const [mobileReceiptTab, setMobileReceiptTab] = useState(false);
@@ -395,7 +408,11 @@ export default function App() {
         localStorage.setItem("skmt-last-rno", String(Number(f.receiptNo) || 0));
       } catch {}
 
-      setSession((s) => s + total);
+      setSession((s) => {
+        const next = s + total;
+        saveHpSession(next);
+        return next;
+      });
       const savedRno = f.receiptNo;
       await load(hp.trim());
       setF((p) => ({
@@ -428,6 +445,14 @@ export default function App() {
     try {
       const r = await deletePayment(hp.trim(), target.rno);
       setDeleteTarget(null);
+      if (target.payDate === dmy(today())) {
+        const removedTotal = num(target.dueAmt) + num(target.penalty);
+        setSession((s) => {
+          const next = Math.max(0, s - removedTotal);
+          saveHpSession(next);
+          return next;
+        });
+      }
       await load(hp.trim());
 
       const hasWarnings = Boolean(r.warnings?.length);

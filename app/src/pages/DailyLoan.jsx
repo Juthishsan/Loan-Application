@@ -32,6 +32,28 @@ const dmy = (iso) => {
   const [y, m, d] = iso.split("-");
   return `${d}.${m}.${y.slice(2)}`;
 };
+const DL_SESSION_KEY = "skmt-dl-session";
+const getSavedDlSession = () => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(DL_SESSION_KEY) || "null");
+    if (raw && raw.date === today()) {
+      return { in: Number(raw.in) || 0, out: Number(raw.out) || 0 };
+    }
+  } catch {}
+  return { in: 0, out: 0 };
+};
+const saveDlSession = (stats) => {
+  try {
+    localStorage.setItem(
+      DL_SESSION_KEY,
+      JSON.stringify({
+        date: today(),
+        in: Math.max(0, Number(stats.in) || 0),
+        out: Math.max(0, Number(stats.out) || 0),
+      })
+    );
+  } catch {}
+};
 
 function Field({ en, ta, children, wide, badge }) {
   const id = useId();
@@ -317,7 +339,7 @@ export default function DailyLoan() {
   const [showHistory, setShowHistory] = useState(true);
   const [showAllRows, setShowAllRows] = useState(false);
   const [mobileReceiptTab, setMobileReceiptTab] = useState(false);
-  const [sessionStats, setSessionStats] = useState({ in: 0, out: 0 });
+  const [sessionStats, setSessionStats] = useState(() => getSavedDlSession());
 
   // Quick directory browser
   const [showDirectory, setShowDirectory] = useState(false);
@@ -435,10 +457,13 @@ export default function DailyLoan() {
         mode,
       });
 
-      setSessionStats((s) => ({
-        in: s.in + totalReceived,
-        out: s.out + retAmt,
-      }));
+      const savedIn = res.closed?.total ?? totalReceived;
+      const savedOut = res.issued?.amount ?? retAmt;
+      setSessionStats((s) => {
+        const next = { in: s.in + savedIn, out: s.out + savedOut };
+        saveDlSession(next);
+        return next;
+      });
 
       await load(c.dlLabel);
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -466,6 +491,22 @@ export default function DailyLoan() {
     try {
       const res = await deleteLatestDl(c.dlLabel);
       setDeleteTarget(null);
+      const todayStr = dmy(today());
+      if (res.action === "removed_issue" && res.entry?.issueDate === todayStr) {
+        const amt = num(res.entry.amount);
+        setSessionStats((s) => {
+          const next = { in: s.in, out: Math.max(0, s.out - amt) };
+          saveDlSession(next);
+          return next;
+        });
+      } else if (res.action === "reopened_closed" && res.entry?.closedDate === todayStr) {
+        const rec = num(res.entry.total || (num(res.entry.amount) + num(res.entry.interest)));
+        setSessionStats((s) => {
+          const next = { in: Math.max(0, s.in - rec), out: s.out };
+          saveDlSession(next);
+          return next;
+        });
+      }
       await load(c.dlLabel);
       const hasWarnings = Boolean(res.warnings?.length);
       showToast(
