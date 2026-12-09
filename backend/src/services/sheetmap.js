@@ -8,7 +8,10 @@ export const COL = { due: 1, dueAmt: 2, rno: 3, pay: 4, dflt: 5, bal: 6, pen: 7,
 
 const pad = (n) => String(n).padStart(2, "0");
 export function parseDMY(s) {
-  const m = String(s).match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/);
+  const str = String(s ?? "").trim();
+  const iso = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (iso) return { d: +iso[3], m: +iso[2], y: +iso[1] };
+  const m = str.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/);
   return m ? { d: +m[1], m: +m[2], y: +m[3] < 100 ? 2000 + +m[3] : +m[3] } : null;
 }
 export function addMonths(x, n) {

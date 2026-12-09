@@ -16,7 +16,10 @@ const utc = (iso) => { const [y, m, d] = iso.split("-").map(Number); return Date
  * 17.11 = day 6 = 60, 18.11 = day 7 = 70, ... Paying before the due date costs nothing.
  */
 export function lateFee(dueIso, payIso, { grace = 5, rate = 10 } = {}) {
-  if (!dueIso) return { days: 0, amount: 0 };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dueIso || "") || !/^\d{4}-\d{2}-\d{2}$/.test(payIso || "")) {
+    return { days: 0, amount: 0 };
+  }
+  if (payIso < dueIso) return { days: 0, amount: 0 };
   const diff = Math.round((utc(payIso) - utc(dueIso)) / 864e5);   // calendar days after the due date
   if (diff < 0) return { days: 0, amount: 0 };
   const days = diff + 1;                                          // the due date itself counts as day 1

@@ -77,8 +77,64 @@ function shortUser(loginId) {
   return s.includes("@") ? s.split("@")[0] : s;
 }
 
+function LogoutConfirmModal({ open, displayName, loginId, onConfirm, onCancel, busy }) {
+  if (!open) return null;
+
+  return (
+    <div className="modal-overlay" onClick={() => !busy && onCancel()}>
+      <div className="modal-dialog" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-top">
+          <div className="modal-icon-wrap">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+              <polyline points="16 17 21 12 16 7" />
+              <line x1="21" y1="12" x2="9" y2="12" />
+            </svg>
+          </div>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <h3 className="modal-heading">Sign Out of SKMT Finance?</h3>
+            <p className="modal-subheading">
+              Signed in as {displayName} ({loginId})
+            </p>
+          </div>
+          <button type="button" className="modal-close-x" onClick={onCancel} disabled={busy} title="Close">
+            ✕
+          </button>
+        </div>
+
+        <div className="modal-body-content">
+          <div className="modal-alert-box" style={{ marginTop: 0 }}>
+            <span className="alert-box-icon">🔒</span>
+            <div className="alert-box-text">
+              You will be signed out of this device and will need your Login ID and Password to sign back in.
+            </div>
+          </div>
+        </div>
+
+        <div className="modal-footer-btns">
+          <button type="button" className="btn-modal-cancel" onClick={onCancel} disabled={busy}>
+            Stay Signed In
+          </button>
+          <button type="button" className="btn-modal-confirm-delete" onClick={onConfirm} disabled={busy}>
+            {busy ? (
+              <>
+                <span className="spinner-inline" />
+                <span>Signing Out…</span>
+              </>
+            ) : (
+              <span>Yes, Logout</span>
+            )}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function Shell() {
   const [tab, setTab] = useState(() => tabFromPath(window.location.pathname));
+  const [logoutOpen, setLogoutOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [authState, setAuthState] = useState({
     checking: true,
     authenticated: false,
@@ -149,10 +205,13 @@ export default function Shell() {
   };
 
   const handleLogout = async () => {
+    setLoggingOut(true);
     try {
       await logoutUser();
     } catch {}
     clearAuthToken();
+    setLoggingOut(false);
+    setLogoutOpen(false);
     setAuthState((s) => ({
       ...s,
       authenticated: false,
@@ -186,6 +245,15 @@ export default function Shell() {
 
   return (
     <div className="layout">
+      <LogoutConfirmModal
+        open={logoutOpen}
+        displayName={displayName}
+        loginId={authState.user?.loginId || ""}
+        onConfirm={handleLogout}
+        onCancel={() => !loggingOut && setLogoutOpen(false)}
+        busy={loggingOut}
+      />
+
       {/* Modern, Clean Top Navigation Bar */}
       <header className="navbar">
         <div className="nav-container">
@@ -223,7 +291,7 @@ export default function Shell() {
               <button
                 type="button"
                 className="btn-logout-nav"
-                onClick={handleLogout}
+                onClick={() => setLogoutOpen(true)}
                 title="Sign Out"
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">

@@ -22,6 +22,91 @@ const QUICK_PARTICULARS = [
   "DIESEL / PETROL",
 ];
 
+const dmy = (iso) => {
+  if (!iso) return "—";
+  const [y, m, d] = iso.split("-");
+  return `${d}.${m}.${y.slice(2)}`;
+};
+
+function AddDailyConfirmModal({ open, data, onConfirm, onCancel, busy }) {
+  if (!open || !data) return null;
+  const isReceived = data.kind === "received";
+
+  return (
+    <div className="modal-overlay" onClick={() => !busy && onCancel()}>
+      <div className="modal-dialog save-confirm-dialog" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-top">
+          <div className="modal-icon-wrap save">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+              <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+            </svg>
+          </div>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <h3 className="modal-heading">Confirm Daily Accounts Entry</h3>
+            <p className="modal-subheading">Date: {dmy(data.date)}</p>
+          </div>
+          <button type="button" className="modal-close-x" onClick={onCancel} disabled={busy} title="Close">
+            ✕
+          </button>
+        </div>
+
+        <div className="modal-body-content">
+          <div className="modal-meta-grid">
+            <div className="modal-meta-cell">
+              <span className="mm-label">DATE (தேதி)</span>
+              <span className="mm-value mono">{dmy(data.date)}</span>
+            </div>
+            <div className="modal-meta-cell">
+              <span className="mm-label">TYPE</span>
+              <span className={`mm-value ${isReceived ? "text-emerald" : "text-rose"}`}>
+                {isReceived ? "↓ Received (வரவு)" : "↑ Paid (பற்று)"}
+              </span>
+            </div>
+            <div className="modal-meta-cell" style={{ gridColumn: "1 / -1" }}>
+              <span className="mm-label">PARTICULARS (விபரம்)</span>
+              <span className="mm-value" style={{ wordBreak: "break-word" }}>
+                {data.particulars}
+              </span>
+            </div>
+          </div>
+
+          <div className="save-total-strip">
+            <div>
+              <div className="save-total-lbl">{isReceived ? "RECEIVED AMOUNT" : "PAID AMOUNT"}</div>
+              <div className="save-total-ta" lang="ta">{isReceived ? "வரவு தொகை" : "பற்று தொகை"}</div>
+            </div>
+            <div className="save-total-val mono">{inr(data.amount)}</div>
+          </div>
+
+          <div className="save-sheets-box">
+            <span className="save-sheets-title">SHEET TO BE UPDATED:</span>
+            <div className="save-sheets-list">
+              <span className="save-sheet-pill">Daily Accounts ({dmy(data.date)})</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="modal-footer-btns">
+          <button type="button" className="btn-modal-cancel" onClick={onCancel} disabled={busy}>
+            Cancel
+          </button>
+          <button type="button" className="btn-modal-confirm-save" onClick={onConfirm} disabled={busy}>
+            {busy ? (
+              <>
+                <span className="spinner-inline" />
+                <span>Adding Entry…</span>
+              </>
+            ) : (
+              <span>✓ Confirm &amp; Add</span>
+            )}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function Daily() {
   const [date, setDate] = useState(today());
   const [d, setD] = useState(null);
@@ -31,6 +116,8 @@ export default function Daily() {
   const [bag, setBagAmt] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState({ t: "", ok: false });
+  const [formMsg, setFormMsg] = useState({ t: "", ok: false });
+  const [confirmAddOpen, setConfirmAddOpen] = useState(false);
 
   const load = async (targetDate = date) => {
     try {
@@ -46,6 +133,7 @@ export default function Daily() {
   useEffect(() => {
     let cancelled = false;
     setMsg({ t: "", ok: false });
+    setFormMsg({ t: "", ok: false });
     getDaily(date)
       .then((x) => {
         if (cancelled) return;
@@ -62,19 +150,28 @@ export default function Daily() {
     };
   }, [date]);
 
-  const add = async (e) => {
+  const add = (e) => {
     e.preventDefault();
-    if (!part.trim() || !Number(amt)) return setMsg({ t: "Enter the particulars description and valid amount", ok: false });
+    if (!part.trim() || !(Number(amt) > 0)) {
+      return setFormMsg({ t: "Enter the particulars description and valid amount", ok: false });
+    }
+    setFormMsg({ t: "", ok: false });
+    setConfirmAddOpen(true);
+  };
+
+  const confirmAdd = async () => {
     setBusy(true);
-    setMsg({ t: "", ok: false });
+    setFormMsg({ t: "", ok: false });
     try {
       const r = await addDaily({ date, particulars: part, [kind]: Number(amt) });
+      setConfirmAddOpen(false);
       setPart("");
       setAmt("");
-      setMsg({ t: `Entry recorded in ${r.tab}, row ${r.row}!`, ok: true });
+      setFormMsg({ t: `Entry recorded in ${r.tab}, row ${r.row}!`, ok: true });
       await load();
     } catch (er) {
-      setMsg({ t: er.message, ok: false });
+      setConfirmAddOpen(false);
+      setFormMsg({ t: er.message, ok: false });
     }
     setBusy(false);
   };
@@ -94,6 +191,19 @@ export default function Daily() {
 
   return (
     <div className="page-wrapper">
+      <AddDailyConfirmModal
+        open={confirmAddOpen}
+        data={{
+          date,
+          kind,
+          particulars: part.trim().toUpperCase(),
+          amount: Number(amt) || 0,
+        }}
+        onConfirm={confirmAdd}
+        onCancel={() => !busy && setConfirmAddOpen(false)}
+        busy={busy}
+      />
+
       {/* Session Header */}
       <section className="session-bar">
         <div className="session-left">
@@ -341,7 +451,10 @@ export default function Daily() {
                 type="text"
                 value={amt}
                 inputMode="decimal"
-                onChange={(e) => setAmt(e.target.value.replace(/[^0-9.]/g, ""))}
+                onChange={(e) => {
+                  setAmt(e.target.value.replace(/[^0-9.]/g, ""));
+                  if (formMsg.t) setFormMsg({ t: "", ok: false });
+                }}
                 placeholder="0"
                 className="input-currency"
               />
@@ -357,7 +470,10 @@ export default function Daily() {
             <input
               type="text"
               value={part}
-              onChange={(e) => setPart(e.target.value)}
+              onChange={(e) => {
+                setPart(e.target.value);
+                if (formMsg.t) setFormMsg({ t: "", ok: false });
+              }}
               placeholder="e.g. DL-18 PAID RAJENDIRAN or SHOP RENT"
               className="input-primary"
             />
@@ -368,7 +484,10 @@ export default function Daily() {
                   key={suggestion}
                   type="button"
                   className="suggestion-chip"
-                  onClick={() => setPart(suggestion)}
+                  onClick={() => {
+                    setPart(suggestion);
+                    if (formMsg.t) setFormMsg({ t: "", ok: false });
+                  }}
                 >
                   {suggestion}
                 </button>
@@ -376,6 +495,13 @@ export default function Daily() {
             </div>
           </div>
         </div>
+
+        {formMsg.t && (
+          <div className={`alert-banner ${formMsg.ok ? "alert-success" : "alert-error"}`} style={{ marginTop: 14 }}>
+            <span className="alert-icon">{formMsg.ok ? "✓" : "⚠"}</span>
+            <span>{formMsg.t}</span>
+          </div>
+        )}
 
         <div className="manual-form-actions">
           <button

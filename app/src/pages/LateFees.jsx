@@ -2,9 +2,13 @@ import { useEffect, useState } from "react";
 import { getLateFees } from "../services/api.js";
 
 const inr = (v) => "₹ " + (Number(v) || 0).toLocaleString("en-IN");
+const currentYm = () => {
+  const d = new Date();
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 7);
+};
 
 export default function LateFees() {
-  const [ym, setYm] = useState(new Date().toISOString().slice(0, 7));
+  const [ym, setYm] = useState(currentYm);
   const [d, setD] = useState(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");

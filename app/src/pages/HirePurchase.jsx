@@ -21,7 +21,12 @@ const num = (v) => parseFloat(v) || 0;
 const inr = (v) => "₹ " + num(v).toLocaleString("en-IN");
 const today = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 const dmy = (iso) => { if (!iso) return "—"; const [y, m, d] = iso.split("-"); return `${d}.${m}.${y.slice(2)}`; };
-const daysBetween = (payIso, dueIso) => { const t = (x) => { const [y, m, d] = x.split("-").map(Number); return Date.UTC(y, m - 1, d); }; return Math.round((t(payIso) - t(dueIso)) / 864e5); };
+const daysBetween = (payIso, dueIso) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(payIso || "") || !/^\d{4}-\d{2}-\d{2}$/.test(dueIso || "")) return -1;
+  if (payIso < dueIso) return -1;
+  const t = (x) => { const [y, m, d] = x.split("-").map(Number); return Date.UTC(y, m - 1, d); };
+  return Math.round((t(payIso) - t(dueIso)) / 864e5);
+};
 const getLast = () => { try { return Number(localStorage.getItem("skmt-last-rno")) || 0; } catch { return 0; } };
 const HP_SESSION_KEY = "skmt-hp-session";
 const getSavedHpSession = () => {
@@ -300,6 +305,110 @@ function DeleteConfirmModal({ target, hp, onConfirm, onCancel, busy }) {
   );
 }
 
+function SaveConfirmModal({ open, data, onConfirm, onCancel, busy }) {
+  if (!open || !data) return null;
+
+  return (
+    <div className="modal-overlay" onClick={() => !busy && onCancel()}>
+      <div className="modal-dialog save-confirm-dialog" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-top">
+          <div className="modal-icon-wrap save">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+              <polyline points="17 21 17 13 7 13 7 21" />
+              <polyline points="7 3 7 8 15 8" />
+            </svg>
+          </div>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <h3 className="modal-heading">Confirm Save to Google Sheets</h3>
+            <p className="modal-subheading">
+              HP #{data.hpNo} · {data.name} · Installment #{data.sno} (Row {data.row})
+            </p>
+          </div>
+          <button type="button" className="modal-close-x" onClick={onCancel} disabled={busy} title="Close">
+            ✕
+          </button>
+        </div>
+
+        <div className="modal-body-content">
+          <div className="modal-meta-grid">
+            <div className="modal-meta-cell">
+              <span className="mm-label">RECEIPT NO (R.NO)</span>
+              <span className="mm-value mono">#{data.receiptNo}</span>
+            </div>
+            <div className="modal-meta-cell">
+              <span className="mm-label">PAYMENT MODE</span>
+              <span className="mm-value">{data.mode === "Cash" ? "💵 Cash" : "🏦 Bank A/C"}</span>
+            </div>
+            <div className="modal-meta-cell">
+              <span className="mm-label">PAYMENT DATE</span>
+              <span className="mm-value mono">{dmy(data.payDate)}</span>
+            </div>
+            <div className="modal-meta-cell">
+              <span className="mm-label">DUE DATE</span>
+              <span className="mm-value mono">{dmy(data.dueDate)}</span>
+            </div>
+            <div className="modal-meta-cell">
+              <span className="mm-label">ASAL (PRINCIPAL)</span>
+              <span className="mm-value mono text-blue">{inr(data.principal)}</span>
+            </div>
+            <div className="modal-meta-cell">
+              <span className="mm-label">VATTI (INTEREST)</span>
+              <span className="mm-value mono text-emerald">{inr(data.interest)}</span>
+            </div>
+            <div className="modal-meta-cell">
+              <span className="mm-label">C.C. PENALTY</span>
+              <span className={`mm-value mono ${data.cc > 0 ? "text-amber" : ""}`}>
+                {data.cc > 0 ? inr(data.cc) : "₹ 0"}
+              </span>
+            </div>
+            <div className="modal-meta-cell">
+              <span className="mm-label">BALANCE AFTER</span>
+              <span className="mm-value mono">
+                {inr(data.balanceBefore)} → <b className="text-emerald">{inr(data.balanceAfter)}</b>
+              </span>
+            </div>
+          </div>
+
+          <div className="save-total-strip">
+            <div>
+              <div className="save-total-lbl">TOTAL RECEIVED</div>
+              <div className="save-total-ta" lang="ta">மொத்த வரவு தொகை</div>
+            </div>
+            <div className="save-total-val mono">{inr(data.total)}</div>
+          </div>
+
+          <div className="save-sheets-box">
+            <span className="save-sheets-title">SHEETS TO BE UPDATED:</span>
+            <div className="save-sheets-list">
+              <span className="save-sheet-pill">HP #{data.hpNo} (Row {data.row})</span>
+              <span className="save-sheet-pill">Daily Accounts</span>
+              <span className="save-sheet-pill">Monthly Asal &amp; Vatti</span>
+              {data.cc > 0 && <span className="save-sheet-pill warn">Late Fees (C.C.)</span>}
+            </div>
+          </div>
+        </div>
+
+        <div className="modal-footer-btns">
+          <button type="button" className="btn-modal-cancel" onClick={onCancel} disabled={busy}>
+            Cancel
+          </button>
+          <button type="button" className="btn-modal-confirm-save" onClick={onConfirm} disabled={busy}>
+            {busy ? (
+              <>
+                <span className="spinner-inline" />
+                <span>Saving to Sheets…</span>
+              </>
+            ) : (
+              <span>✓ Confirm &amp; Save</span>
+            )}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const [hp, setHp] = useState("");
   const [c, setC] = useState(null);
@@ -320,6 +429,7 @@ export default function App() {
   const [mobileReceiptTab, setMobileReceiptTab] = useState(false);
   const [toast, setToast] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
 
   const showToast = (type, title, message, details = "") => {
     setToast({ type, title, message, details, id: Date.now() });
@@ -346,7 +456,11 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [toast]);
 
-  const set = (k) => (e) => setF((p) => ({ ...p, [k]: e.target.value }));
+  const set = (k) => (e) => {
+    const val = e.target.value;
+    if (k === "date") setCcManual(null);
+    setF((p) => ({ ...p, [k]: val }));
+  };
   const money = (k) => (e) => setF((p) => ({ ...p, [k]: e.target.value.replace(/[^0-9.]/g, "") }));
 
   const load = async (code) => {
@@ -389,7 +503,7 @@ export default function App() {
   const total = asalVatti + cc;
   const balanceAfter = c ? Math.max(0, c.balance - principal) : 0;
 
-  const save = async (e) => {
+  const save = (e) => {
     e.preventDefault();
     let t = "";
     if (!c) t = "Please search and select a customer HP number first.";
@@ -404,6 +518,10 @@ export default function App() {
       return;
     }
 
+    setConfirmSaveOpen(true);
+  };
+
+  const confirmAndSave = async () => {
     setBusy(true);
     try {
       const r = await savePayment({
@@ -412,10 +530,11 @@ export default function App() {
         date: f.date,
         principal,
         interest,
-        cc,
+        ...(ccManual !== null ? { cc: num(ccManual) } : {}),
         mode: f.mode,
       });
 
+      setConfirmSaveOpen(false);
       try {
         localStorage.setItem("skmt-last-rno", String(Number(f.receiptNo) || 0));
       } catch {}
@@ -454,6 +573,7 @@ export default function App() {
         hasWarnings ? r.warnings.join(" • ") : ""
       );
     } catch (er) {
+      setConfirmSaveOpen(false);
       showToast("error", "Payment Submission Failed", er.message || "Failed to record payment in Google Sheets");
     }
     setBusy(false);
@@ -515,6 +635,34 @@ export default function App() {
         hp={hp.trim()}
         onConfirm={handleConfirmDelete}
         onCancel={() => !busy && setDeleteTarget(null)}
+        busy={busy}
+      />
+
+      {/* Modern Save Confirmation Dialog */}
+      <SaveConfirmModal
+        open={confirmSaveOpen}
+        data={
+          c
+            ? {
+                hpNo: c.hpNo || hp.trim(),
+                name: c.name,
+                sno: c.next?.sno,
+                row: c.next?.row,
+                receiptNo: f.receiptNo,
+                mode: f.mode,
+                payDate: f.date,
+                dueDate: c.nextDueDate,
+                principal,
+                interest,
+                cc,
+                total,
+                balanceBefore: c.balance,
+                balanceAfter,
+              }
+            : null
+        }
+        onConfirm={confirmAndSave}
+        onCancel={() => !busy && setConfirmSaveOpen(false)}
         busy={busy}
       />
 
@@ -585,13 +733,14 @@ export default function App() {
                   onChange={(e) => {
                     setHp(e.target.value);
                     setC(null);
+                    setCcManual(null);
                   }}
                   placeholder="Enter HP Number (e.g. 550 or HP-550)"
                   className="search-input"
                   onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), search())}
                 />
                 {hp && (
-                  <button type="button" className="clear-btn" onClick={() => { setHp(""); setC(null); }}>
+                  <button type="button" className="clear-btn" onClick={() => { setHp(""); setC(null); setCcManual(null); }}>
                     ✕
                   </button>
                 )}

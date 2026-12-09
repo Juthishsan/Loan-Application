@@ -317,6 +317,115 @@ function DeleteDlModal({ target, dlNo, onConfirm, onCancel, busy }) {
   );
 }
 
+function SaveDlConfirmModal({ open, data, onConfirm, onCancel, busy }) {
+  if (!open || !data) return null;
+  const netLabel =
+    data.netCash > 0 ? "NET CASH RECEIVED" : data.netCash < 0 ? "NET CASH PAID OUT" : "NET CASH BALANCED";
+
+  return (
+    <div className="modal-overlay" onClick={() => !busy && onCancel()}>
+      <div className="modal-dialog save-confirm-dialog" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-top">
+          <div className="modal-icon-wrap save">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+              <polyline points="17 21 17 13 7 13 7 21" />
+              <polyline points="7 3 7 8 15 8" />
+            </svg>
+          </div>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <h3 className="modal-heading">Confirm DL Transaction</h3>
+            <p className="modal-subheading">
+              {data.dlNo} · {data.name}
+            </p>
+          </div>
+          <button type="button" className="modal-close-x" onClick={onCancel} disabled={busy} title="Close">
+            ✕
+          </button>
+        </div>
+
+        <div className="modal-body-content">
+          <div className="modal-meta-grid">
+            <div className="modal-meta-cell">
+              <span className="mm-label">TRANSACTION DATE</span>
+              <span className="mm-value mono">{dmy(data.date)}</span>
+            </div>
+            <div className="modal-meta-cell">
+              <span className="mm-label">PAYMENT MODE</span>
+              <span className="mm-value">{data.mode === "Cash" ? "💵 Cash" : "🏦 Bank A/C"}</span>
+            </div>
+            <div className="modal-meta-cell">
+              <span className="mm-label">CLOSING LOAN</span>
+              <span className="mm-value mono">
+                {data.closeSno ? `#${data.closeSno} (Row ${data.closeRow})` : "None"}
+              </span>
+            </div>
+            <div className="modal-meta-cell">
+              <span className="mm-label">CLOSING PRINCIPAL</span>
+              <span className="mm-value mono text-blue">
+                {data.closeAmount > 0 ? inr(data.closeAmount) : "₹ 0"}
+              </span>
+            </div>
+            <div className="modal-meta-cell">
+              <span className="mm-label">DL INTEREST</span>
+              <span className="mm-value mono text-emerald">
+                {data.interest > 0 ? inr(data.interest) : "₹ 0"}
+              </span>
+            </div>
+            <div className="modal-meta-cell">
+              <span className="mm-label">RETURN / NEW LOAN</span>
+              <span className="mm-value mono text-rose">
+                {data.returnAmount > 0 ? `${inr(data.returnAmount)} (#${data.nextSno})` : "₹ 0"}
+              </span>
+            </div>
+            <div className="modal-meta-cell" style={{ gridColumn: "1 / -1" }}>
+              <span className="mm-label">ACTIVE DL BALANCE</span>
+              <span className="mm-value mono">
+                {inr(data.balanceBefore)} → <b className="text-emerald">{inr(data.balanceAfter)}</b>
+              </span>
+            </div>
+          </div>
+
+          <div className="save-total-strip">
+            <div>
+              <div className="save-total-lbl">{netLabel}</div>
+              <div className="save-total-ta" lang="ta">
+                {data.netCash >= 0 ? "நிகர வரவு" : "நிகர பற்று"}
+              </div>
+            </div>
+            <div className="save-total-val mono">{inr(Math.abs(data.netCash))}</div>
+          </div>
+
+          <div className="save-sheets-box">
+            <span className="save-sheets-title">SHEETS TO BE UPDATED:</span>
+            <div className="save-sheets-list">
+              <span className="save-sheet-pill">DL DETAILS ({data.dlNo})</span>
+              <span className="save-sheet-pill">Daily Accounts</span>
+              {data.interest > 0 && <span className="save-sheet-pill warn">DL - INTEREST</span>}
+            </div>
+          </div>
+        </div>
+
+        <div className="modal-footer-btns">
+          <button type="button" className="btn-modal-cancel" onClick={onCancel} disabled={busy}>
+            Cancel
+          </button>
+          <button type="button" className="btn-modal-confirm-save" onClick={onConfirm} disabled={busy}>
+            {busy ? (
+              <>
+                <span className="spinner-inline" />
+                <span>Saving to Sheets…</span>
+              </>
+            ) : (
+              <span>✓ Confirm &amp; Save</span>
+            )}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function DailyLoan() {
   const [dlInput, setDlInput] = useState("");
   const [c, setC] = useState(null);
@@ -337,6 +446,7 @@ export default function DailyLoan() {
   const [msg, setMsg] = useState({ t: "", ok: false });
   const [toast, setToast] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
   const [showHistory, setShowHistory] = useState(true);
   const [showAllRows, setShowAllRows] = useState(false);
   const [mobileReceiptTab, setMobileReceiptTab] = useState(false);
@@ -445,7 +555,7 @@ export default function DailyLoan() {
     ? Math.max(0, c.activeBalance - (closeEnabled && activeLoan ? activeLoan.amount : 0) + retAmt)
     : 0;
 
-  const save = async (e) => {
+  const save = (e) => {
     e.preventDefault();
     let err = "";
     if (!c) err = "Search and select a DL customer first.";
@@ -459,6 +569,10 @@ export default function DailyLoan() {
       return;
     }
 
+    setConfirmSaveOpen(true);
+  };
+
+  const confirmAndSave = async () => {
     setBusy(true);
     try {
       const res = await saveDlTransaction({
@@ -471,6 +585,7 @@ export default function DailyLoan() {
         mode,
       });
 
+      setConfirmSaveOpen(false);
       const savedIn = res.closed?.total ?? totalReceived;
       const savedOut = res.issued?.amount ?? retAmt;
       if (date === today()) {
@@ -505,6 +620,7 @@ export default function DailyLoan() {
         hasWarnings ? res.warnings.join(" • ") : ""
       );
     } catch (er) {
+      setConfirmSaveOpen(false);
       showToast("error", "Submission Failed", er.message || "Could not save DL transaction");
     }
     setBusy(false);
@@ -582,6 +698,32 @@ export default function DailyLoan() {
         dlNo={c?.dlNo || ""}
         onConfirm={handleConfirmDelete}
         onCancel={() => !busy && setDeleteTarget(null)}
+        busy={busy}
+      />
+
+      <SaveDlConfirmModal
+        open={confirmSaveOpen}
+        data={
+          c
+            ? {
+                dlNo: c.dlNo,
+                name: c.name,
+                date,
+                mode,
+                closeSno: closeEnabled && activeLoan ? activeLoan.sno : null,
+                closeRow: closeEnabled && activeLoan ? activeLoan.row : null,
+                closeAmount: closingPrincipal,
+                interest: closingInterest,
+                returnAmount: retAmt,
+                nextSno: c.next?.sno,
+                netCash,
+                balanceBefore: c.activeBalance,
+                balanceAfter,
+              }
+            : null
+        }
+        onConfirm={confirmAndSave}
+        onCancel={() => !busy && setConfirmSaveOpen(false)}
         busy={busy}
       />
 

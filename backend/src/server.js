@@ -246,6 +246,7 @@ app.post("/api/payments", async (req, res) => {
       // If the form sends its own C.C. (for example a waiver) that value is used; otherwise the rule decides.
       const late = lateFee(c.nextDueDate, p.date, RULE);
       p.cc = b.cc === undefined || b.cc === null || b.cc === "" ? late.amount : Number(b.cc) || 0;
+      if (p.principal < 0 || p.interest < 0 || p.cc < 0) throw E(400, "Amounts cannot be negative");
       const total = p.principal + p.interest + p.cc;
       if (total <= 0) throw E(400, "Amount is required");
       p.balanceAfter = Math.round((c.balance - p.principal) * 100) / 100;
@@ -263,7 +264,8 @@ app.post("/api/payments", async (req, res) => {
       if (DAILY_ID) {
         try {
           const nm = String(c.name || "").replace(/\s+/g, "").toUpperCase();
-          const part = `HP-${c.hpNo || hpNum(b.hpNo)} ${nm} (${c.next.sno} DUE) R.${p.receiptNo}${p.mode === "Cash" ? "" : " (A/C)"}`;
+          const hpCode = hpNum(c.hpNo) || hpNum(b.hpNo);
+          const part = `HP-${hpCode} ${nm} (${c.next.sno} DUE) R.${p.receiptNo}${p.mode === "Cash" ? "" : " (A/C)"}`;
           await recordDaily(p.date, { kind: "hp", particulars: part, received: total, paid: 0 });
         } catch (e) { console.error("daily:", e.message); warnings.push("Daily accounts: " + e.message); }
       }
