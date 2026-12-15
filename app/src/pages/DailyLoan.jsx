@@ -4,6 +4,7 @@ import {
   lookupDlCustomer,
   saveDlTransaction,
   deleteLatestDl,
+  updateDlEntry,
   getDailySession,
 } from "../services/api.js";
 
@@ -32,6 +33,14 @@ const dmy = (iso) => {
   if (!iso) return "—";
   const [y, m, d] = iso.split("-");
   return `${d}.${m}.${y.slice(2)}`;
+};
+const dmyToIso = (s) => {
+  const str = String(s ?? "").trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+  const m = str.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/);
+  if (!m) return "";
+  const y = Number(m[3]) < 100 ? 2000 + Number(m[3]) : Number(m[3]);
+  return `${y}-${String(m[2]).padStart(2, "0")}-${String(m[1]).padStart(2, "0")}`;
 };
 const DL_SESSION_KEY = "skmt-dl-session";
 const getSavedDlSession = () => {
@@ -317,6 +326,185 @@ function DeleteDlModal({ target, dlNo, onConfirm, onCancel, busy }) {
   );
 }
 
+function EditDlModal({ target, dlNo, onConfirm, onCancel, busy }) {
+  const [form, setForm] = useState({
+    issueDate: "",
+    amount: "",
+    closedDate: "",
+    interest: "",
+    mode: "Cash",
+  });
+  const [err, setErr] = useState("");
+
+  useEffect(() => {
+    if (!target) return;
+    setForm({
+      issueDate: dmyToIso(target.issueDate),
+      amount: target.amount ? String(target.amount) : "",
+      closedDate: target.isOpen ? "" : dmyToIso(target.closedDate),
+      interest: !target.isOpen && target.interest ? String(target.interest) : "",
+      mode: "Cash",
+    });
+    setErr("");
+  }, [target]);
+
+  if (!target) return null;
+
+  const amt = num(form.amount);
+  const intr = form.closedDate ? num(form.interest) : 0;
+  const total = amt + intr;
+
+  const submit = (e) => {
+    e.preventDefault();
+    if (!form.issueDate) return setErr("Issue date is required.");
+    if (amt <= 0) return setErr("Loan amount must be greater than 0.");
+    setErr("");
+    onConfirm({
+      issueDate: form.issueDate,
+      amount: amt,
+      closedDate: form.closedDate || "",
+      interest: intr,
+      mode: form.mode,
+    });
+  };
+
+  return (
+    <div className="modal-overlay" onClick={() => !busy && onCancel()}>
+      <div className="modal-dialog save-confirm-dialog" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-top">
+          <div className="modal-icon-wrap save">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 20h9" />
+              <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+            </svg>
+          </div>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <h3 className="modal-heading">Edit DL Entry #{target.sno}</h3>
+            <p className="modal-subheading">{dlNo} · Row {target.row}</p>
+          </div>
+          <button type="button" className="modal-close-x" onClick={onCancel} disabled={busy} title="Close">
+            ✕
+          </button>
+        </div>
+
+        <form onSubmit={submit} noValidate>
+          <div className="modal-body-content">
+            {err && (
+              <div className="alert-banner alert-error" style={{ marginTop: 0, marginBottom: 12 }}>
+                <span className="alert-icon">⚠</span>
+                <span>{err}</span>
+              </div>
+            )}
+
+            <div className="fields-grid-2">
+              <div className="field-group">
+                <label className="field-lbl"><span className="field-en">Issue Date</span></label>
+                <input
+                  type="date"
+                  value={form.issueDate}
+                  onChange={(e) => setForm((p) => ({ ...p, issueDate: e.target.value }))}
+                  className="input-primary"
+                />
+              </div>
+
+              <div className="field-group">
+                <label className="field-lbl"><span className="field-en">Loan Amount</span></label>
+                <div className="currency-input-wrap">
+                  <span className="currency-prefix">₹</span>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={form.amount}
+                    onChange={(e) => setForm((p) => ({ ...p, amount: e.target.value.replace(/[^0-9.]/g, "") }))}
+                    className="input-currency"
+                  />
+                </div>
+              </div>
+
+              <div className="field-group">
+                <label className="field-lbl">
+                  <span className="field-en">Closed Date</span>
+                  <span className="field-ta" style={{ fontSize: 10 }}>(Blank = OPEN)</span>
+                </label>
+                <input
+                  type="date"
+                  value={form.closedDate}
+                  onChange={(e) => setForm((p) => ({ ...p, closedDate: e.target.value }))}
+                  className="input-primary"
+                />
+              </div>
+
+              <div className="field-group">
+                <label className="field-lbl"><span className="field-en">Interest</span></label>
+                <div className="currency-input-wrap">
+                  <span className="currency-prefix">₹</span>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={form.closedDate ? form.interest : ""}
+                    disabled={!form.closedDate}
+                    placeholder={form.closedDate ? "0" : "Open loan"}
+                    onChange={(e) => setForm((p) => ({ ...p, interest: e.target.value.replace(/[^0-9.]/g, "") }))}
+                    className="input-currency"
+                  />
+                </div>
+              </div>
+
+              <div className="field-group" style={{ gridColumn: "1 / -1" }}>
+                <label className="field-lbl"><span className="field-en">Payment Mode (for Daily Book sync)</span></label>
+                <div className="mode-toggle-group">
+                  <button
+                    type="button"
+                    className={`mode-btn ${form.mode === "Cash" ? "active" : ""}`}
+                    onClick={() => setForm((p) => ({ ...p, mode: "Cash" }))}
+                  >
+                    💵 Cash
+                  </button>
+                  <button
+                    type="button"
+                    className={`mode-btn ${form.mode === "A/C" ? "active" : ""}`}
+                    onClick={() => setForm((p) => ({ ...p, mode: "A/C" }))}
+                  >
+                    🏦 Bank A/C
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="save-total-strip">
+              <div>
+                <div className="save-total-lbl">
+                  {form.closedDate ? "CLOSED TOTAL (AMOUNT + INTEREST)" : "OPEN LOAN AMOUNT"}
+                </div>
+                <div className="save-total-ta">
+                  Status: {form.closedDate ? "CLOSED" : "OPEN"}
+                </div>
+              </div>
+              <div className="save-total-val mono">{inr(total)}</div>
+            </div>
+          </div>
+
+          <div className="modal-footer-btns">
+            <button type="button" className="btn-modal-cancel" onClick={onCancel} disabled={busy}>
+              Cancel
+            </button>
+            <button type="submit" className="btn-modal-confirm-save" disabled={busy}>
+              {busy ? (
+                <>
+                  <span className="spinner-inline" />
+                  <span>Updating Sheets…</span>
+                </>
+              ) : (
+                <span>✓ Save Changes</span>
+              )}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 function SaveDlConfirmModal({ open, data, onConfirm, onCancel, busy }) {
   if (!open || !data) return null;
   const netLabel =
@@ -446,6 +634,7 @@ export default function DailyLoan() {
   const [msg, setMsg] = useState({ t: "", ok: false });
   const [toast, setToast] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [editTarget, setEditTarget] = useState(null);
   const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
   const [showHistory, setShowHistory] = useState(true);
   const [showAllRows, setShowAllRows] = useState(false);
@@ -673,6 +862,36 @@ export default function DailyLoan() {
     setBusy(false);
   };
 
+  const handleConfirmEdit = async (payload) => {
+    if (!c || !editTarget) return;
+    const target = editTarget;
+    setBusy(true);
+    try {
+      const res = await updateDlEntry(c.dlLabel, target.row, payload);
+      setEditTarget(null);
+      await load(c.dlLabel);
+      getDailySession(today())
+        .then((sess) => {
+          if (typeof sess?.dlIn === "number") {
+            const next = { in: sess.dlIn, out: sess.dlOut || 0 };
+            setSessionStats(next);
+            saveDlSession(next);
+          }
+        })
+        .catch(() => {});
+      const hasWarnings = Boolean(res.warnings?.length);
+      showToast(
+        hasWarnings ? "warning" : "success",
+        hasWarnings ? "DL Entry Updated with Warnings" : "DL Entry Updated!",
+        `${c.dlNo} row #${target.sno} has been updated.`,
+        hasWarnings ? res.warnings.join(" • ") : ""
+      );
+    } catch (er) {
+      showToast("error", "Update Failed", er.message || "Could not update DL entry");
+    }
+    setBusy(false);
+  };
+
   const filteredDir = directory.filter((item) => {
     if (!dirFilter.trim()) return true;
     const q = dirFilter.toLowerCase().trim();
@@ -698,6 +917,14 @@ export default function DailyLoan() {
         dlNo={c?.dlNo || ""}
         onConfirm={handleConfirmDelete}
         onCancel={() => !busy && setDeleteTarget(null)}
+        busy={busy}
+      />
+
+      <EditDlModal
+        target={editTarget}
+        dlNo={c?.dlNo || ""}
+        onConfirm={handleConfirmEdit}
+        onCancel={() => !busy && setEditTarget(null)}
         busy={busy}
       />
 
@@ -1027,22 +1254,33 @@ export default function DailyLoan() {
                                       </span>
                                     </td>
                                     <td style={{ textAlign: "center" }} onClick={(e) => e.stopPropagation()}>
-                                      {isLatest && (
+                                      <div className="history-actions-cell">
                                         <button
                                           type="button"
-                                          className="btn-delete-receipt"
-                                          onClick={() => setDeleteTarget(row)}
+                                          className="btn-edit-receipt"
+                                          onClick={() => setEditTarget(row)}
                                           disabled={busy}
-                                          title={row.isOpen ? "Delete latest issued loan" : "Undo latest closing"}
+                                          title={`Edit entry #${row.sno}`}
                                         >
-                                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                                            <path d="M3 6h18" />
-                                            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
-                                            <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                                          </svg>
-                                          <span>{row.isOpen ? "Delete" : "Undo"}</span>
+                                          <span>✎ Edit</span>
                                         </button>
-                                      )}
+                                        {isLatest && (
+                                          <button
+                                            type="button"
+                                            className="btn-delete-receipt"
+                                            onClick={() => setDeleteTarget(row)}
+                                            disabled={busy}
+                                            title={row.isOpen ? "Delete latest issued loan" : "Undo latest closing"}
+                                          >
+                                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                              <path d="M3 6h18" />
+                                              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+                                              <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                                            </svg>
+                                            <span>{row.isOpen ? "Delete" : "Undo"}</span>
+                                          </button>
+                                        )}
+                                      </div>
                                     </td>
                                   </tr>
                                 );

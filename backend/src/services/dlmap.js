@@ -291,6 +291,31 @@ export function buildDlTransactionReqs(sheetId, rowCount, dl, action) {
 }
 
 /**
+ * Build batchUpdate requests to edit an existing DL row (open or closed).
+ */
+export function buildDlEditReqs(sheetId, dl, rowIdx, action) {
+  const { cols } = dl;
+  const { issueDateIso, amount, interest, closedDateIso } = action;
+  const reqs = [
+    cellReq(sheetId, rowIdx, cols.issueDate, { type: "str", value: shortDate(issueDateIso) }),
+    cellReq(sheetId, rowIdx, cols.amount, { type: "num", value: Number(amount) || 0 }),
+  ];
+
+  if (closedDateIso) {
+    const intr = Number(interest) || 0;
+    const tot = round((Number(amount) || 0) + intr);
+    reqs.push(cellReq(sheetId, rowIdx, cols.interest, { type: "num", value: intr }));
+    reqs.push(cellReq(sheetId, rowIdx, cols.total, { type: "num", value: tot }));
+    reqs.push(cellReq(sheetId, rowIdx, cols.closedDate, { type: "str", value: shortDate(closedDateIso) }));
+  } else {
+    for (const c of [cols.interest, cols.total, cols.closedDate]) {
+      reqs.push(clearReq(sheetId, rowIdx, c));
+    }
+  }
+  return reqs;
+}
+
+/**
  * Build batchUpdate requests to undo the latest DL row action.
  * - If latest row is OPEN: clears ISSUE DATE..CLOSED DATE (and S.NO unless prefilled inside a sequence).
  * - If latest row is CLOSED: clears INTEREST, TOTAL AMOUNT, CLOSED DATE (re-opening the loan).

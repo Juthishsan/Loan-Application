@@ -100,5 +100,17 @@ export const listDlCustomers = () => call("/api/dl");
 export const lookupDlCustomer = (dl) => call(`/api/dl/${encodeURIComponent(dl)}`);
 export const saveDlTransaction = (entry) => post("/api/dl/transactions", entry);
 export const deleteLatestDl = (dl) => call(`/api/dl/${encodeURIComponent(dl)}/latest`, { method: "DELETE" });
+export const updateDlEntry = (dl, row, body) =>
+  call(`/api/dl/${encodeURIComponent(dl)}/${row}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
 
 export const deletePayment = (hp, rno) => call(`/api/payments/${encodeURIComponent(hp)}/${encodeURIComponent(rno)}`, { method: "DELETE" });
+export const updatePayment = (hp, row, body) =>
+  call(`/api/payments/${encodeURIComponent(hp)}/${row}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });

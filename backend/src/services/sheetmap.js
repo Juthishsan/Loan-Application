@@ -124,3 +124,22 @@ export function buildCells(c, p) {
   cells.push({ col: COL.mode, type: "str", value: p.mode === "Cash" ? "CASH" : "A/C" });
   return cells;
 }
+
+// Cells to overwrite when editing an existing payment row
+export function buildEditCells(p) {
+  const cells = [];
+  if (p.dueDate) cells.push({ col: COL.due, type: "date", value: p.dueDate });
+  cells.push({ col: COL.dueAmt, type: "num", value: p.principal + p.interest });
+  cells.push({ col: COL.rno, type: /^\d+$/.test(String(p.receiptNo)) ? "num" : "str", value: p.receiptNo });
+  cells.push({ col: COL.pay, type: "date", value: p.date });
+  cells.push({ col: COL.dflt, type: "num", value: p.principal });
+  const balStr = String(p.balance ?? "").trim();
+  cells.push(
+    /^nil$/i.test(balStr)
+      ? { col: COL.bal, type: "str", value: "NIL" }
+      : { col: COL.bal, type: "num", value: num(balStr) }
+  );
+  cells.push({ col: COL.pen, type: "num", value: p.cc });
+  cells.push({ col: COL.mode, type: "str", value: p.mode === "Cash" ? "CASH" : "A/C" });
+  return cells;
+}

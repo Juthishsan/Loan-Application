@@ -2287,6 +2287,45 @@ body {
   cursor: wait;
 }
 
+.history-actions-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.btn-edit-receipt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 5px 11px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid rgba(37, 99, 235, 0.25);
+  background: var(--primary-50);
+  color: var(--primary-700);
+  cursor: pointer;
+  transition: all 0.18s cubic-bezier(0.4, 0, 0.2, 1);
+  white-space: nowrap;
+  line-height: 1.2;
+}
+
+.btn-edit-receipt:hover:not(:disabled) {
+  background: linear-gradient(135deg, var(--primary-600) 0%, #4f46e5 100%);
+  color: #ffffff;
+  border-color: var(--primary-600);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.28);
+  transform: translateY(-1px);
+}
+
+.btn-edit-receipt:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
 /* ==========================================================================
    Modern Toast Notifications (Success & Failure Popups)
    ========================================================================== */

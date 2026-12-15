@@ -3,11 +3,11 @@ dotenv.config({ path: new URL("../.env", import.meta.url) });
 import express from "express";
 import cors from "cors";
 import { google } from "googleapis";
-import { parseCustomer, buildCells, parseDMY, num } from "./services/sheetmap.js";
+import { parseCustomer, buildCells, buildEditCells, parseDMY, num } from "./services/sheetmap.js";
 import { cellReq, parseMonth, monthlySummary, monthlyRequests, hpClearRequests, monthlyRemoveRequests } from "./services/books.js";
 import { lateFee, parseLate, lateRequests, lateRemoveRequests, lateSummary } from "./services/latefees.js";
 import { MONTHS, parseBlocks, summary, planEntry, planBag, planDelete, planDlDelete, lastBoxRef } from "./services/accounts.js";
-import { parseDlInput, findDlBlocks, parseDlCustomer, buildDlTransactionReqs, buildDlUndoReqs, parseDlInterest, dlInterestRequests, dlInterestRemoveRequests } from "./services/dlmap.js";
+import { parseDlInput, findDlBlocks, parseDlCustomer, buildDlTransactionReqs, buildDlEditReqs, buildDlUndoReqs, parseDlInterest, dlInterestRequests, dlInterestRemoveRequests } from "./services/dlmap.js";
 import { registerAuthRoutes, requireAuth } from "./middleware/auth.js";
 
 function createGoogleAuth() {
@@ -348,6 +348,106 @@ app.delete("/api/payments/:hp/:rno", async (req, res) => {
       }
       console.log(`Deleted HP ${hp} receipt ${rno}`);
       return { ok: true, deleted: { receiptNo: rno, principal, interest, cc }, warnings };
+    });
+    res.json(out);
+  } catch (e) { fail(res, e); }
+});
+
+/* ---------- EDITING AN EXISTING HP PAYMENT ROW ---------- */
+app.put("/api/payments/:hp/:row", async (req, res) => {
+  try {
+    const rowNum = Number(req.params.row);
+    if (!Number.isInteger(rowNum) || rowNum < 1) throw E(400, "Invalid row number");
+    const b = req.body || {};
+    const newRno = String(b.receiptNo ?? "").trim();
+    if (!newRno || !/^[A-Za-z0-9-]{1,20}$/.test(newRno)) throw E(400, "Enter a valid receipt number");
+    const newDate = isoOrThrow(b.date);
+    const newDueDate = b.dueDate ? isoOrThrow(b.dueDate) : "";
+    const newPrincipal = Number(b.principal) || 0;
+    const newInterest = Number(b.interest) || 0;
+    const newCc = Number(b.cc) || 0;
+    const newMode = b.mode === "A/C" ? "A/C" : "Cash";
+    const newBalance = b.balance !== undefined && b.balance !== null ? String(b.balance).trim() : "0";
+
+    if (newPrincipal < 0 || newInterest < 0 || newCc < 0) {
+      throw E(400, "Amounts cannot be negative");
+    }
+    const newTotal = Math.round((newPrincipal + newInterest + newCc) * 100) / 100;
+    if (newTotal <= 0) throw E(400, "Total amount must be greater than 0");
+
+    const out = await queue(async () => {
+      const loc = await locate(req.params.hp);
+      const c = parseCustomer(await readHp(loc));
+      const target = c.payments.find((x) => x.row === rowNum);
+      if (!target) throw E(404, `Row ${rowNum} was not found in this HP sheet`);
+      if (c.payments.some((x) => x.row !== rowNum && x.rno === newRno)) {
+        throw E(409, `Receipt ${newRno} is already entered in another row`);
+      }
+
+      const oldPrincipal = num(target.dflt);
+      const oldInterest = Math.max(0, num(target.dueAmt) - oldPrincipal);
+      const oldCc = num(target.penalty);
+      const oldIso = isoOf(target.payDate);
+      const oldRno = target.rno;
+      const hp = String(hpNum(c.hpNo) || hpNum(req.params.hp)).replace(/\D/g, "");
+
+      // 1) Update HP sheet row
+      const hpReqs = buildEditCells({
+        dueDate: newDueDate,
+        principal: newPrincipal,
+        interest: newInterest,
+        receiptNo: newRno,
+        date: newDate,
+        balance: newBalance,
+        cc: newCc,
+        mode: newMode,
+      }).map((x) => cellReq(loc.tab.sheetId, rowNum - 1, x.col, x));
+      await send(loc.spreadsheetId, hpReqs);
+
+      // 2) Best-effort sync to Daily Accounts, Monthly Asal & Vatti, and Late Fees
+      const warnings = [];
+      const nm = String(c.name || "").replace(/\s+/g, "").toUpperCase();
+      const newPart = `HP-${hp} ${nm} (${target.sno} DUE) R.${newRno}${newMode === "Cash" ? "" : " (A/C)"}`;
+
+      if (DAILY_ID) {
+        try {
+          if (oldIso && oldRno) await removeDaily(oldIso, hp, oldRno);
+          await recordDaily(newDate, { kind: "hp", particulars: newPart, received: newTotal, paid: 0 });
+        } catch (e) {
+          console.error("edit daily:", e.message);
+          warnings.push("Daily accounts: " + e.message);
+        }
+      }
+
+      if (MONTHLY_ID) {
+        const oldVatti = oldInterest + (CC_TO_VATTI ? oldCc : 0);
+        const newVatti = newInterest + (CC_TO_VATTI ? newCc : 0);
+        if (oldIso !== newDate || oldPrincipal !== newPrincipal || oldVatti !== newVatti) {
+          try {
+            if (oldIso) await removeMonthly(oldIso, oldPrincipal, oldVatti);
+            await recordMonthly(newDate, newPrincipal, newVatti);
+          } catch (e) {
+            console.error("edit monthly:", e.message);
+            warnings.push("Asal & vatti sheet: " + e.message);
+          }
+        }
+      }
+
+      if (LATEFEE_ID) {
+        try {
+          if (oldIso && oldRno && oldCc > 0) await removeLate(oldIso, oldRno);
+          if (newCc > 0) {
+            const late = lateFee(newDueDate, newDate, RULE);
+            await recordLate({ hp: Number(hp), bill: newRno, date: newDate, days: late.days, amount: newCc });
+          }
+        } catch (e) {
+          console.error("edit late fee:", e.message);
+          warnings.push("Late fees sheet: " + e.message);
+        }
+      }
+
+      console.log(`Edited HP ${hp} row ${rowNum} (receipt ${oldRno} -> ${newRno})`);
+      return { ok: true, row: rowNum, receiptNo: newRno, warnings };
     });
     res.json(out);
   } catch (e) { fail(res, e); }
@@ -695,6 +795,98 @@ app.delete("/api/dl/:dl/latest", async (req, res) => {
         entry: last,
         warnings,
       };
+    });
+    res.json(out);
+  } catch (e) { fail(res, e); }
+});
+
+app.put("/api/dl/:dl/:row", async (req, res) => {
+  try {
+    const rowNum = Number(req.params.row);
+    if (!Number.isInteger(rowNum) || rowNum < 1) throw E(400, "Invalid row number");
+    const b = req.body || {};
+    const newIssueIso = isoOrThrow(b.issueDate);
+    const newClosedIso = b.closedDate ? isoOrThrow(b.closedDate) : "";
+    const newAmount = Number(b.amount) || 0;
+    const newInterest = newClosedIso ? (Number(b.interest) || 0) : 0;
+    const newMode = b.mode === "A/C" ? "A/C" : "Cash";
+
+    if (newAmount <= 0) throw E(400, "Loan amount must be greater than 0");
+    if (newInterest < 0) throw E(400, "Interest cannot be negative");
+
+    const out = await queue(async () => {
+      const { parsed, tab } = await locateDl(req.params.dl);
+      const g = await readDl(tab);
+      const dl = parseDlCustomer(g, parsed.key);
+      const target = dl.entries.find((x) => x.row === rowNum);
+      if (!target) throw E(404, `Row ${rowNum} was not found in ${dl.dlNo}`);
+
+      const oldIssueIso = isoOf(target.issueDate);
+      const oldClosedIso = target.isOpen ? "" : isoOf(target.closedDate);
+      const oldAmount = Number(target.amount) || 0;
+      const oldInterest = target.isOpen ? 0 : (Number(target.interest) || 0);
+      const oldTotal = target.isOpen ? 0 : (Number(target.total) || (oldAmount + oldInterest));
+      const newTotal = newClosedIso ? Math.round((newAmount + newInterest) * 100) / 100 : 0;
+
+      // 1) Update DL DETAILS row
+      await send(DL_ID, buildDlEditReqs(tab.sheetId, dl, rowNum - 1, {
+        issueDateIso: newIssueIso,
+        amount: newAmount,
+        interest: newInterest,
+        closedDateIso: newClosedIso,
+      }));
+      dlDirCache.at = 0;
+
+      // 2) Best-effort sync to Daily Accounts & DL - INTEREST
+      const warnings = [];
+      const cleanName = String(dl.name || "").replace(/\s+/g, " ").trim().toUpperCase();
+      const modeTag = newMode === "Cash" ? "" : " (A/C)";
+
+      if (DAILY_ID) {
+        if (oldIssueIso !== newIssueIso || oldAmount !== newAmount) {
+          try {
+            if (oldIssueIso && oldAmount > 0) await removeDlDaily(oldIssueIso, dl.dlLabel, "PAID", oldAmount);
+            await recordDaily(newIssueIso, {
+              kind: "other",
+              particulars: `DL-${dl.dlLabel} PAID ${cleanName}${modeTag}`,
+              received: 0,
+              paid: newAmount,
+            });
+          } catch (e) {
+            console.error("edit DL daily paid:", e.message);
+            warnings.push("Daily accounts (Paid): " + e.message);
+          }
+        }
+        if (oldClosedIso !== newClosedIso || oldTotal !== newTotal) {
+          try {
+            if (oldClosedIso && oldTotal > 0) await removeDlDaily(oldClosedIso, dl.dlLabel, "RECEIVED", oldTotal);
+            if (newClosedIso && newTotal > 0) {
+              await recordDaily(newClosedIso, {
+                kind: "other",
+                particulars: `DL-${dl.dlLabel} RECEIVED ${cleanName}${modeTag}`,
+                received: newTotal,
+                paid: 0,
+              });
+            }
+          } catch (e) {
+            console.error("edit DL daily received:", e.message);
+            warnings.push("Daily accounts (Received): " + e.message);
+          }
+        }
+      }
+
+      if (DL_INTEREST_ID && (oldClosedIso !== newClosedIso || oldInterest !== newInterest)) {
+        try {
+          if (oldClosedIso && oldInterest > 0) await removeDlInterest(oldClosedIso, dl.dlLabel, dl.oldDl, oldInterest);
+          if (newClosedIso && newInterest > 0) await recordDlInterest(newClosedIso, dl.dlLabel, dl.oldDl, cleanName, newInterest);
+        } catch (e) {
+          console.error("edit DL interest:", e.message);
+          warnings.push("DL Interest sheet: " + e.message);
+        }
+      }
+
+      console.log(`Edited DL-${dl.dlLabel} row ${rowNum}`);
+      return { ok: true, row: rowNum, warnings };
     });
     res.json(out);
   } catch (e) { fail(res, e); }

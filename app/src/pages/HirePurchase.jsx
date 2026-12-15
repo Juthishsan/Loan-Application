@@ -1,5 +1,5 @@
 import { useState, useEffect, useId } from "react";
-import { lookupCustomer, savePayment, deletePayment, getDailySession } from "../services/api.js";
+import { lookupCustomer, savePayment, deletePayment, updatePayment, getDailySession } from "../services/api.js";
 
 
 const A = ["","One","Two","Three","Four","Five","Six","Seven","Eight","Nine","Ten","Eleven","Twelve","Thirteen","Fourteen","Fifteen","Sixteen","Seventeen","Eighteen","Nineteen"];
@@ -21,6 +21,14 @@ const num = (v) => parseFloat(v) || 0;
 const inr = (v) => "₹ " + num(v).toLocaleString("en-IN");
 const today = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 const dmy = (iso) => { if (!iso) return "—"; const [y, m, d] = iso.split("-"); return `${d}.${m}.${y.slice(2)}`; };
+const dmyToIso = (s) => {
+  const str = String(s ?? "").trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+  const m = str.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/);
+  if (!m) return "";
+  const y = Number(m[3]) < 100 ? 2000 + Number(m[3]) : Number(m[3]);
+  return `${y}-${String(m[2]).padStart(2, "0")}-${String(m[1]).padStart(2, "0")}`;
+};
 const daysBetween = (payIso, dueIso) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(payIso || "") || !/^\d{4}-\d{2}-\d{2}$/.test(dueIso || "")) return -1;
   if (payIso < dueIso) return -1;
@@ -409,6 +417,226 @@ function SaveConfirmModal({ open, data, onConfirm, onCancel, busy }) {
   );
 }
 
+function EditPaymentModal({ target, hp, onConfirm, onCancel, busy }) {
+  const [form, setForm] = useState({
+    receiptNo: "",
+    date: "",
+    dueDate: "",
+    principal: "",
+    interest: "",
+    cc: "",
+    balance: "",
+    mode: "Cash",
+  });
+  const [err, setErr] = useState("");
+
+  useEffect(() => {
+    if (!target) return;
+    const pr = num(target.dflt);
+    const dueAmt = num(target.dueAmt);
+    const intr = Math.max(0, dueAmt - pr);
+    setForm({
+      receiptNo: target.rno || "",
+      date: dmyToIso(target.payDate),
+      dueDate: dmyToIso(target.dueDate),
+      principal: String(pr),
+      interest: String(intr),
+      cc: String(num(target.penalty)),
+      balance: target.balance || "0",
+      mode: String(target.mode || "").toUpperCase().includes("A/C") ? "A/C" : "Cash",
+    });
+    setErr("");
+  }, [target]);
+
+  if (!target) return null;
+
+  const pr = num(form.principal);
+  const intr = num(form.interest);
+  const ccVal = num(form.cc);
+  const dueTotal = pr + intr;
+  const grandTotal = dueTotal + ccVal;
+
+  const submit = (e) => {
+    e.preventDefault();
+    if (!form.receiptNo.trim()) return setErr("Receipt number (R.No) is required.");
+    if (!form.date) return setErr("Payment date is required.");
+    if (grandTotal <= 0) return setErr("Total amount must be greater than 0.");
+    setErr("");
+    onConfirm({
+      receiptNo: form.receiptNo.trim(),
+      date: form.date,
+      dueDate: form.dueDate,
+      principal: pr,
+      interest: intr,
+      cc: ccVal,
+      balance: form.balance.trim() || "0",
+      mode: form.mode,
+    });
+  };
+
+  return (
+    <div className="modal-overlay" onClick={() => !busy && onCancel()}>
+      <div className="modal-dialog save-confirm-dialog" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-top">
+          <div className="modal-icon-wrap save">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 20h9" />
+              <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+            </svg>
+          </div>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <h3 className="modal-heading">Edit Payment Entry #{target.sno}</h3>
+            <p className="modal-subheading">HP #{hp} · Row {target.row} · Receipt #{target.rno}</p>
+          </div>
+          <button type="button" className="modal-close-x" onClick={onCancel} disabled={busy} title="Close">
+            ✕
+          </button>
+        </div>
+
+        <form onSubmit={submit} noValidate>
+          <div className="modal-body-content">
+            {err && (
+              <div className="alert-banner alert-error" style={{ marginTop: 0, marginBottom: 12 }}>
+                <span className="alert-icon">⚠</span>
+                <span>{err}</span>
+              </div>
+            )}
+
+            <div className="fields-grid-2">
+              <div className="field-group">
+                <label className="field-lbl"><span className="field-en">Receipt No (R.No)</span></label>
+                <input
+                  type="text"
+                  value={form.receiptNo}
+                  onChange={(e) => setForm((p) => ({ ...p, receiptNo: e.target.value }))}
+                  className="input-primary"
+                />
+              </div>
+
+              <div className="field-group">
+                <label className="field-lbl"><span className="field-en">Mode</span></label>
+                <div className="mode-toggle-group">
+                  <button
+                    type="button"
+                    className={`mode-btn ${form.mode === "Cash" ? "active" : ""}`}
+                    onClick={() => setForm((p) => ({ ...p, mode: "Cash" }))}
+                  >
+                    💵 Cash
+                  </button>
+                  <button
+                    type="button"
+                    className={`mode-btn ${form.mode === "A/C" ? "active" : ""}`}
+                    onClick={() => setForm((p) => ({ ...p, mode: "A/C" }))}
+                  >
+                    🏦 A/C
+                  </button>
+                </div>
+              </div>
+
+              <div className="field-group">
+                <label className="field-lbl"><span className="field-en">Pay Date</span></label>
+                <input
+                  type="date"
+                  value={form.date}
+                  onChange={(e) => setForm((p) => ({ ...p, date: e.target.value }))}
+                  className="input-primary"
+                />
+              </div>
+
+              <div className="field-group">
+                <label className="field-lbl"><span className="field-en">Due Date</span></label>
+                <input
+                  type="date"
+                  value={form.dueDate}
+                  onChange={(e) => setForm((p) => ({ ...p, dueDate: e.target.value }))}
+                  className="input-primary"
+                />
+              </div>
+
+              <div className="field-group">
+                <label className="field-lbl"><span className="field-en">Principal (Asal)</span></label>
+                <div className="currency-input-wrap">
+                  <span className="currency-prefix">₹</span>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={form.principal}
+                    onChange={(e) => setForm((p) => ({ ...p, principal: e.target.value.replace(/[^0-9.]/g, "") }))}
+                    className="input-currency"
+                  />
+                </div>
+              </div>
+
+              <div className="field-group">
+                <label className="field-lbl"><span className="field-en">Interest (Vatti)</span></label>
+                <div className="currency-input-wrap">
+                  <span className="currency-prefix">₹</span>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={form.interest}
+                    onChange={(e) => setForm((p) => ({ ...p, interest: e.target.value.replace(/[^0-9.]/g, "") }))}
+                    className="input-currency"
+                  />
+                </div>
+              </div>
+
+              <div className="field-group">
+                <label className="field-lbl"><span className="field-en">Penalty (C.C.)</span></label>
+                <div className="currency-input-wrap">
+                  <span className="currency-prefix">₹</span>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={form.cc}
+                    onChange={(e) => setForm((p) => ({ ...p, cc: e.target.value.replace(/[^0-9.]/g, "") }))}
+                    className="input-currency"
+                  />
+                </div>
+              </div>
+
+              <div className="field-group">
+                <label className="field-lbl"><span className="field-en">Balance</span></label>
+                <input
+                  type="text"
+                  value={form.balance}
+                  onChange={(e) => setForm((p) => ({ ...p, balance: e.target.value }))}
+                  placeholder="e.g. 13500 or NIL"
+                  className="input-primary mono"
+                />
+              </div>
+            </div>
+
+            <div className="save-total-strip">
+              <div>
+                <div className="save-total-lbl">UPDATED TOTAL (DUE: {inr(dueTotal)})</div>
+                <div className="save-total-ta" lang="ta">மொத்த வரவு தொகை</div>
+              </div>
+              <div className="save-total-val mono">{inr(grandTotal)}</div>
+            </div>
+          </div>
+
+          <div className="modal-footer-btns">
+            <button type="button" className="btn-modal-cancel" onClick={onCancel} disabled={busy}>
+              Cancel
+            </button>
+            <button type="submit" className="btn-modal-confirm-save" disabled={busy}>
+              {busy ? (
+                <>
+                  <span className="spinner-inline" />
+                  <span>Updating Sheets…</span>
+                </>
+              ) : (
+                <span>✓ Save Changes</span>
+              )}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const [hp, setHp] = useState("");
   const [c, setC] = useState(null);
@@ -426,9 +654,11 @@ export default function App() {
   const [session, setSession] = useState(() => getSavedHpSession());
   const [ccManual, setCcManual] = useState(null);
   const [showHistory, setShowHistory] = useState(false);
+  const [showAllPayments, setShowAllPayments] = useState(false);
   const [mobileReceiptTab, setMobileReceiptTab] = useState(false);
   const [toast, setToast] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [editTarget, setEditTarget] = useState(null);
   const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
 
   const showToast = (type, title, message, details = "") => {
@@ -618,6 +848,37 @@ export default function App() {
     setBusy(false);
   };
 
+  const handleConfirmEdit = async (payload) => {
+    if (!editTarget) return;
+    const target = editTarget;
+    setBusy(true);
+    setMsg({ t: "", ok: false });
+    try {
+      const r = await updatePayment(hp.trim(), target.row, payload);
+      setEditTarget(null);
+      await load(hp.trim());
+      getDailySession(today())
+        .then((res) => {
+          if (typeof res?.hp === "number") {
+            setSession(res.hp);
+            saveHpSession(res.hp);
+          }
+        })
+        .catch(() => {});
+
+      const hasWarnings = Boolean(r.warnings?.length);
+      showToast(
+        hasWarnings ? "warning" : "success",
+        hasWarnings ? "Entry Updated with Warnings" : "Payment Entry Updated!",
+        `Installment #${target.sno} (Receipt #${payload.receiptNo}) updated in row ${r.row}.`,
+        hasWarnings ? r.warnings.join(" • ") : ""
+      );
+    } catch (er) {
+      showToast("error", "Update Failed", er.message || "Could not update entry in Google Sheets");
+    }
+    setBusy(false);
+  };
+
   const ro = (v, placeholder = "—") => (
     <input value={v ?? ""} readOnly tabIndex={-1} className="input-readonly" placeholder={placeholder} />
   );
@@ -635,6 +896,15 @@ export default function App() {
         hp={hp.trim()}
         onConfirm={handleConfirmDelete}
         onCancel={() => !busy && setDeleteTarget(null)}
+        busy={busy}
+      />
+
+      {/* Modern Edit Entry Dialog */}
+      <EditPaymentModal
+        target={editTarget}
+        hp={c?.hpNo || hp.trim()}
+        onConfirm={handleConfirmEdit}
+        onCancel={() => !busy && setEditTarget(null)}
         busy={busy}
       />
 
@@ -875,41 +1145,66 @@ export default function App() {
                             </tr>
                           </thead>
                           <tbody>
-                            {c.payments.slice(-5).map((p, i, arr) => (
-                              <tr key={p.row}>
-                                <td><span className="sno-tag">#{p.sno}</span></td>
-                                <td>{p.dueDate}</td>
-                                <td className="mono">{p.dueAmt}</td>
-                                <td><b className="rno-badge">{p.rno}</b></td>
-                                <td>{p.payDate}</td>
-                                <td className="mono">{p.dflt}</td>
-                                <td className="mono font-semibold">{p.balance}</td>
-                                <td className="mono">{p.penalty || "0"}</td>
-                                <td style={{ textAlign: "center" }}>
-                                  {i === arr.length - 1 && (
-                                    <button
-                                      type="button"
-                                      className="btn-delete-receipt"
-                                      onClick={() => setDeleteTarget(p)}
-                                      disabled={busy}
-                                      title={`Delete latest receipt #${p.rno}`}
-                                    >
-                                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                                        <path d="M3 6h18" />
-                                        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
-                                        <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                                        <line x1="10" y1="11" x2="10" y2="17" />
-                                        <line x1="14" y1="11" x2="14" y2="17" />
-                                      </svg>
-                                      <span>Delete</span>
-                                    </button>
-                                  )}
-                                </td>
-                              </tr>
-                            ))}
+                            {(showAllPayments ? c.payments : c.payments.slice(-5)).map((p) => {
+                              const isLatest = p.row === c.payments[c.payments.length - 1].row;
+                              return (
+                                <tr key={p.row}>
+                                  <td><span className="sno-tag">#{p.sno}</span></td>
+                                  <td>{p.dueDate}</td>
+                                  <td className="mono">{p.dueAmt}</td>
+                                  <td><b className="rno-badge">{p.rno}</b></td>
+                                  <td>{p.payDate}</td>
+                                  <td className="mono">{p.dflt}</td>
+                                  <td className="mono font-semibold">{p.balance}</td>
+                                  <td className="mono">{p.penalty || "0"}</td>
+                                  <td style={{ textAlign: "center" }}>
+                                    <div className="history-actions-cell">
+                                      <button
+                                        type="button"
+                                        className="btn-edit-receipt"
+                                        onClick={() => setEditTarget(p)}
+                                        disabled={busy}
+                                        title={`Edit entry #${p.sno} (Receipt #${p.rno})`}
+                                      >
+                                        <span>✎ Edit</span>
+                                      </button>
+                                      {isLatest && (
+                                        <button
+                                          type="button"
+                                          className="btn-delete-receipt"
+                                          onClick={() => setDeleteTarget(p)}
+                                          disabled={busy}
+                                          title={`Delete latest receipt #${p.rno}`}
+                                        >
+                                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                            <path d="M3 6h18" />
+                                            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+                                            <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                                            <line x1="10" y1="11" x2="10" y2="17" />
+                                            <line x1="14" y1="11" x2="14" y2="17" />
+                                          </svg>
+                                          <span>Delete</span>
+                                        </button>
+                                      )}
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
                           </tbody>
                         </table>
                       </div>
+                    )}
+                    {showHistory && c.payments.length > 5 && (
+                      <button
+                        type="button"
+                        className="btn-show-all-rows"
+                        onClick={() => setShowAllPayments(!showAllPayments)}
+                      >
+                        {showAllPayments
+                          ? "Show latest 5 rows only"
+                          : `Show all ${c.payments.length} installments`}
+                      </button>
                     )}
                   </div>
                 )}
