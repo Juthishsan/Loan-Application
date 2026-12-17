@@ -60,10 +60,9 @@ async function call(path, opts = {}) {
       clearAuthToken();
       if (unauthorizedHandler) unauthorizedHandler(d.error || "Session expired. Please sign in again.");
     }
-    if (r.status === 404 && (path.startsWith("/api/latefees") || path.startsWith("/api/dl"))) {
+    if (r.status === 404 && !d.error) {
       throw new Error(
-        d.error ||
-          "Backend endpoint not found (404). Please restart your backend server (`npm run dev`) in your terminal to apply the new routes."
+        "Backend endpoint not found (404). Please restart your backend server (`npm run dev`) in your terminal to apply the new routes."
       );
     }
     throw new Error(d.error || `Request failed with status ${r.status}`);
@@ -87,13 +86,16 @@ export const forgotPassword = (loginId) => post("/api/auth/forgot-password", { l
 export const resetPassword = (body) => post("/api/auth/reset-password", body);
 
 /* ---------- App API ---------- */
+export const listHpCustomers = () => call("/api/customers");
 export const lookupCustomer = (hp) => call(`/api/customers/${encodeURIComponent(hp)}`);
 export const savePayment = (entry) => post("/api/payments", entry);
 export const getDaily = (iso) => call(`/api/daily/${iso}`);
 export const getDailySession = (iso) => call(`/api/daily/${iso}/session`);
+export const getDailySuggestions = (iso) => call(`/api/daily/${iso}/suggestions`);
 export const addDaily = (entry) => post("/api/daily", entry);
 export const setBag = (entry) => post("/api/daily/bag", entry);
 export const getMonthly = (ym) => call(`/api/monthly/${ym}`);
+export const addMonthlyEntry = (entry) => post("/api/monthly/entry", entry);
 export const getLateFees = (ym) => call(`/api/latefees/${ym}`);
 
 export const listDlCustomers = () => call("/api/dl");
@@ -106,6 +108,38 @@ export const updateDlEntry = (dl, row, body) =>
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
+
+/* ---------- Settings: Audit & Backup API ---------- */
+export const getAuditSnapshot = () => call("/api/settings/audit");
+export const revokeSession = (id) => post(`/api/settings/sessions/${encodeURIComponent(id)}/revoke`, {});
+export const revokeOtherSessions = () => post("/api/settings/sessions/revoke-others", {});
+export const previewBackup = (zipBase64) => post("/api/settings/backup/preview", { zipBase64 });
+export const importBackup = (zipBase64, spreadsheetIds) =>
+  post("/api/settings/backup/import", { zipBase64, spreadsheetIds });
+
+export async function downloadFullBackup() {
+  const token = getAuthToken();
+  const r = await fetch(`${BASE}/api/settings/backup/export`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!r.ok) {
+    const d = await r.json().catch(() => ({}));
+    throw new Error(d.error || `Backup failed with status ${r.status}`);
+  }
+  const blob = await r.blob();
+  const cd = r.headers.get("Content-Disposition") || "";
+  const match = cd.match(/filename="?([^"]+)"?/i);
+  const filename = r.headers.get("X-Backup-Filename") || (match ? match[1] : `skmt-backup-${Date.now()}.zip`);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  return { filename, size: blob.size };
+}
 
 export const deletePayment = (hp, rno) => call(`/api/payments/${encodeURIComponent(hp)}/${encodeURIComponent(rno)}`, { method: "DELETE" });
 export const updatePayment = (hp, row, body) =>

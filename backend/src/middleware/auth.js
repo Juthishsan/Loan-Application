@@ -3,6 +3,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import nodemailer from "nodemailer";
+import {
+  registerSession,
+  touchSession,
+  isSessionRevoked,
+  revokeSession,
+  addAuditLog,
+} from "../services/audit.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ENV_PATH = path.resolve(__dirname, "../../.env");
@@ -68,7 +75,8 @@ export function signToken(loginId, rememberMe = false) {
   );
   const data = `${header}.${payload}`;
   const sig = crypto.createHmac("sha256", getSecret()).update(data).digest("base64url");
-  return { token: `${data}.${sig}`, expiresAt: (now + ttl) * 1000 };
+  const jti = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")).jti;
+  return { token: `${data}.${sig}`, expiresAt: (now + ttl) * 1000, jti };
 }
 
 export function verifyToken(token) {
@@ -83,6 +91,7 @@ export function verifyToken(token) {
     const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
     if (!data.exp || Math.floor(Date.now() / 1000) > data.exp) return null;
     if (data.pv !== passwordVersion) return null;
+    if (isSessionRevoked(data.jti)) return null;
     const { loginId } = getCreds();
     if (!loginId || !safeEq(data.sub, loginId)) return null;
     return data;
@@ -104,7 +113,9 @@ export function requireAuth(req, res, next) {
     return res.status(401).json({ error: "Session expired or unauthorized. Please sign in." });
   }
   const { name, loginId } = getCreds();
+  touchSession(user.jti, req, user);
   req.user = { loginId: user.sub, name: name || user.sub };
+  req.sessionId = user.jti;
   req.authToken = token;
   next();
 }
@@ -202,11 +213,25 @@ export function registerAuthRoutes(app) {
       const pwOk = safeEq(password, creds.password);
       if (!idOk || !pwOk) {
         recordFailure(ipKey);
+        addAuditLog({
+          action: "LOGIN_FAILED",
+          status: "error",
+          req,
+          details: `Failed login attempt for "${loginId}"`,
+        });
         throw E(401, "Invalid Login ID or Password.");
       }
 
       clearFailures(ipKey);
-      const { token, expiresAt } = signToken(creds.loginId, rememberMe);
+      const { token, expiresAt, jti } = signToken(creds.loginId, rememberMe);
+      registerSession({ jti, loginId: creds.loginId, name: creds.name, req, expiresAt });
+      addAuditLog({
+        action: "LOGIN",
+        status: "success",
+        req,
+        sessionId: jti,
+        details: `Signed in as ${creds.name || creds.loginId} (${rememberMe ? "7-day" : "12-hour"} session)`,
+      });
       res.json({
         ok: true,
         token,
@@ -220,7 +245,20 @@ export function registerAuthRoutes(app) {
 
   app.post("/api/auth/logout", (req, res) => {
     const token = extractBearer(req);
-    if (token) revokedTokens.add(token);
+    if (token) {
+      const user = verifyToken(token);
+      revokedTokens.add(token);
+      if (user?.jti) {
+        revokeSession(user.jti);
+        addAuditLog({
+          action: "LOGOUT",
+          status: "success",
+          req,
+          sessionId: user.jti,
+          details: `Signed out (${user.sub})`,
+        });
+      }
+    }
     res.json({ ok: true });
   });
 
@@ -374,6 +412,12 @@ async function sendOtpEmail({ to, name, code }) {
       activeResetOtp = null;
       passwordVersion += 1;
       updateEnvPassword(newPassword);
+      addAuditLog({
+        action: "PASSWORD_RESET",
+        status: "success",
+        req,
+        details: `Password updated for ${creds.loginId}`,
+      });
 
       res.json({
         ok: true,

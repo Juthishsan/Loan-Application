@@ -1,5 +1,5 @@
 import { useState, useEffect, useId } from "react";
-import { lookupCustomer, savePayment, deletePayment, updatePayment, getDailySession } from "../services/api.js";
+import { listHpCustomers, lookupCustomer, savePayment, deletePayment, updatePayment, getDailySession } from "../services/api.js";
 
 
 const A = ["","One","Two","Three","Four","Five","Six","Seven","Eight","Nine","Ten","Eleven","Twelve","Thirteen","Fourteen","Fifteen","Sixteen","Seventeen","Eighteen","Nineteen"];
@@ -653,13 +653,21 @@ export default function App() {
   const [msg, setMsg] = useState({ t: "", ok: false });
   const [session, setSession] = useState(() => getSavedHpSession());
   const [ccManual, setCcManual] = useState(null);
-  const [showHistory, setShowHistory] = useState(false);
+  const [showHistory, setShowHistory] = useState(true);
   const [showAllPayments, setShowAllPayments] = useState(false);
   const [mobileReceiptTab, setMobileReceiptTab] = useState(false);
   const [toast, setToast] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [editTarget, setEditTarget] = useState(null);
   const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
+
+  // Smart HP search autocomplete & directory drawer
+  const [directory, setDirectory] = useState([]);
+  const [dirLoading, setDirLoading] = useState(false);
+  const [showDirectory, setShowDirectory] = useState(false);
+  const [dirFilter, setDirFilter] = useState("");
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [activeSuggestion, setActiveSuggestion] = useState(-1);
 
   const showToast = (type, title, message, details = "") => {
     setToast({ type, title, message, details, id: Date.now() });
@@ -673,6 +681,11 @@ export default function App() {
         if (cancelled || typeof res?.hp !== "number") return;
         setSession(res.hp);
         saveHpSession(res.hp);
+      })
+      .catch(() => {});
+    listHpCustomers()
+      .then((res) => {
+        if (!cancelled && Array.isArray(res?.list)) setDirectory(res.list);
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -704,23 +717,85 @@ export default function App() {
       interest: String(d.scheduled.interest || ""),
       cc: "",
     }));
+    const resolvedNo = String(d.hpNo || code).replace(/\D/g, "");
+    if (resolvedNo) {
+      setDirectory((prev) => {
+        const idx = prev.findIndex((x) => x.hpNo === resolvedNo);
+        const updated = {
+          hpNo: resolvedNo,
+          label: `HP-${resolvedNo}`,
+          title: `HP-${resolvedNo}`,
+          name: d.name || "",
+          vehicleNo: d.vehicleNo || "",
+          phone: d.phones?.[0] || "",
+          balance: d.balance,
+        };
+        if (idx >= 0) {
+          const copy = [...prev];
+          copy[idx] = { ...copy[idx], ...updated };
+          return copy;
+        }
+        return [updated, ...prev];
+      });
+    }
+    return d;
   };
 
-  const search = async () => {
-    if (!hp.trim()) {
-      showToast("error", "Input Required", "Please enter an HP number (e.g. 550 or HP-550)");
+  const search = async (overrideCode) => {
+    const code = String(overrideCode ?? hp).trim();
+    if (!code) {
+      showToast("error", "Input Required", "Enter an HP number, customer name, phone, or vehicle number.");
       return;
     }
+    setShowSuggestions(false);
+    setShowDirectory(false);
     setBusy(true);
     setMsg({ t: "", ok: false });
     try {
-      await load(hp.trim());
+      const d = await load(code);
+      if (overrideCode || !/^\d+$/.test(code.replace(/^HP[-.\s]*/i, ""))) {
+        setHp(String(d.hpNo || code).replace(/\D/g, "") || code);
+      }
     } catch (e) {
       setC(null);
-      showToast("error", "Customer Not Found", e.message || "No Google Sheet found for this HP number");
+      showToast("error", "Customer Not Found", e.message || "No Google Sheet found for this search");
     }
     setBusy(false);
   };
+
+  const toggleDirectory = async () => {
+    const next = !showDirectory;
+    setShowDirectory(next);
+    setShowSuggestions(false);
+    if (next && directory.length === 0) {
+      setDirLoading(true);
+      try {
+        const res = await listHpCustomers();
+        setDirectory(res.list || []);
+      } catch (e) {
+        showToast("error", "Directory Load Failed", e.message);
+      }
+      setDirLoading(false);
+    }
+  };
+
+  const matchItem = (item, query) => {
+    const q = query.toLowerCase().trim();
+    if (!q) return true;
+    return (
+      String(item.hpNo).toLowerCase().includes(q) ||
+      String(item.label).toLowerCase().includes(q) ||
+      String(item.name || "").toLowerCase().includes(q) ||
+      String(item.vehicleNo || "").toLowerCase().includes(q) ||
+      String(item.phone || "").includes(q)
+    );
+  };
+
+  const suggestions = hp.trim()
+    ? directory.filter((item) => matchItem(item, hp)).slice(0, 8)
+    : [];
+
+  const filteredDir = directory.filter((item) => matchItem(item, dirFilter));
 
   const rule = c?.rule || { grace: 5, rate: 10 };
   const diff = c?.nextDueDate ? daysBetween(f.date, c.nextDueDate) : -1;
@@ -979,58 +1054,150 @@ export default function App() {
           
           {/* Customer Lookup Card */}
           <div className="card glass-card">
-            <div className="card-header">
+            <div className="card-header flex-between">
               <div className="card-title-wrap">
                 <span className="card-icon-tag">01</span>
                 <div>
                   <h2 className="card-title">HP Customer Lookup</h2>
-                  <p className="card-subtitle" lang="ta">HP வாடிக்கையாளர் தேடல்</p>
+                  <p className="card-subtitle" lang="ta">HP எண், பெயர், போன் அல்லது வண்டி எண் மூலம் தேடுங்கள்</p>
                 </div>
-              </div>
-            </div>
-
-            <div className="search-bar-wrap">
-              <div className="search-input-box">
-                <span className="search-icon">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <circle cx="11" cy="11" r="8" />
-                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
-                  </svg>
-                </span>
-                <input
-                  type="text"
-                  value={hp}
-                  onChange={(e) => {
-                    setHp(e.target.value);
-                    setC(null);
-                    setCcManual(null);
-                  }}
-                  placeholder="Enter HP Number (e.g. 550 or HP-550)"
-                  className="search-input"
-                  onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), search())}
-                />
-                {hp && (
-                  <button type="button" className="clear-btn" onClick={() => { setHp(""); setC(null); setCcManual(null); }}>
-                    ✕
-                  </button>
-                )}
               </div>
               <button
                 type="button"
-                className="btn-search"
-                onClick={search}
-                disabled={busy}
+                className={`btn-browse-dl ${showDirectory ? "active" : ""}`}
+                onClick={toggleDirectory}
               >
-                {busy ? (
-                  <span className="spinner-inline" />
-                ) : (
-                  <>
-                    <span>Search</span>
-                    <span className="shortcut-tag">↵</span>
-                  </>
-                )}
+                {showDirectory ? "✕ Close List" : "📋 Browse HP List"}
               </button>
             </div>
+
+            <div className="search-autocomplete-wrap">
+              <div className="search-bar-wrap">
+                <div className="search-input-box">
+                  <span className="search-icon">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <circle cx="11" cy="11" r="8" />
+                      <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                    </svg>
+                  </span>
+                  <input
+                    type="text"
+                    value={hp}
+                    onFocus={() => setShowSuggestions(true)}
+                    onBlur={() => setTimeout(() => setShowSuggestions(false), 160)}
+                    onChange={(e) => {
+                      setHp(e.target.value);
+                      setC(null);
+                      setCcManual(null);
+                      setShowSuggestions(true);
+                      setActiveSuggestion(-1);
+                    }}
+                    placeholder="Search by HP No, Name, Phone, or Vehicle (e.g. 550, Karthik, TN45)"
+                    className="search-input"
+                    onKeyDown={(e) => {
+                      if (e.key === "ArrowDown" && suggestions.length > 0) {
+                        e.preventDefault();
+                        setShowSuggestions(true);
+                        setActiveSuggestion((i) => Math.min(i + 1, suggestions.length - 1));
+                      } else if (e.key === "ArrowUp" && suggestions.length > 0) {
+                        e.preventDefault();
+                        setActiveSuggestion((i) => Math.max(i - 1, 0));
+                      } else if (e.key === "Escape") {
+                        setShowSuggestions(false);
+                      } else if (e.key === "Enter") {
+                        e.preventDefault();
+                        if (showSuggestions && activeSuggestion >= 0 && suggestions[activeSuggestion]) {
+                          search(suggestions[activeSuggestion].hpNo);
+                        } else {
+                          search();
+                        }
+                      }
+                    }}
+                  />
+                  {hp && (
+                    <button type="button" className="clear-btn" onClick={() => { setHp(""); setC(null); setCcManual(null); setShowSuggestions(false); }}>
+                      ✕
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="btn-search"
+                  onClick={() => search()}
+                  disabled={busy}
+                >
+                  {busy ? (
+                    <span className="spinner-inline" />
+                  ) : (
+                    <>
+                      <span>Search</span>
+                      <span className="shortcut-tag">↵</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {showSuggestions && suggestions.length > 0 && !c && (
+                <div className="search-suggestions-dropdown" role="listbox">
+                  {suggestions.map((item, idx) => (
+                    <button
+                      key={item.hpNo}
+                      type="button"
+                      className={`search-suggestion-item ${idx === activeSuggestion ? "active" : ""}`}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        search(item.hpNo);
+                      }}
+                    >
+                      <span className="ss-badge">{item.label}</span>
+                      <div className="ss-main">
+                        <span className="ss-name">{item.name || item.title}</span>
+                        {(item.vehicleNo || item.phone) && (
+                          <span className="ss-meta">
+                            {[item.vehicleNo, item.phone].filter(Boolean).join(" · ")}
+                          </span>
+                        )}
+                      </div>
+                      {item.balance !== null && item.balance !== undefined && (
+                        <span className="ss-bal mono">{inr(item.balance)}</span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {showDirectory && (
+              <div className="dl-directory-drawer">
+                <div className="dl-dir-top">
+                  <input
+                    type="text"
+                    value={dirFilter}
+                    onChange={(e) => setDirFilter(e.target.value)}
+                    placeholder="Filter by HP number, name, vehicle, or phone..."
+                    className="dl-dir-filter"
+                  />
+                  <span className="dl-dir-count">{filteredDir.length} accounts</span>
+                </div>
+                {dirLoading ? (
+                  <div className="dl-dir-loading">Loading HP directory…</div>
+                ) : (
+                  <div className="dl-dir-grid">
+                    {filteredDir.map((item) => (
+                      <button
+                        key={item.hpNo}
+                        type="button"
+                        className={`dl-dir-chip ${String(c?.hpNo || "").replace(/\D/g, "") === item.hpNo ? "selected" : ""}`}
+                        onClick={() => search(item.hpNo)}
+                      >
+                        <span className="dl-dir-no">{item.label}</span>
+                        <span className="dl-dir-name">{item.name || item.vehicleNo || "—"}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {msg.t && (
               <div className={`alert-banner ${msg.ok ? "alert-success" : "alert-error"}`}>

@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 dotenv.config({ path: new URL("../.env", import.meta.url) });
 import express from "express";
@@ -6,8 +9,11 @@ import { google } from "googleapis";
 import { parseCustomer, buildCells, buildEditCells, parseDMY, num } from "./services/sheetmap.js";
 import { cellReq, parseMonth, monthlySummary, monthlyRequests, hpClearRequests, monthlyRemoveRequests } from "./services/books.js";
 import { lateFee, parseLate, lateRequests, lateRemoveRequests, lateSummary } from "./services/latefees.js";
-import { MONTHS, parseBlocks, summary, planEntry, planBag, planDelete, planDlDelete, lastBoxRef } from "./services/accounts.js";
+import { MONTHS, parseBlocks, summary, planEntry, planBag, planDelete, planDlDelete, lastBoxRef, collectDailyParticularsStats } from "./services/accounts.js";
 import { parseDlInput, findDlBlocks, parseDlCustomer, buildDlTransactionReqs, buildDlEditReqs, buildDlUndoReqs, parseDlInterest, dlInterestRequests, dlInterestRemoveRequests } from "./services/dlmap.js";
+import { parseMonthlyAccountsYear, planMonthlyAccountEntry } from "./services/monthlyaccounts.js";
+import { addAuditLog, getAuditSnapshot, revokeSession, revokeOtherSessions } from "./services/audit.js";
+import { collectBackupTargets, exportFullBackupZip, previewBackupZip, restoreBackupZip } from "./services/backup.js";
 import { registerAuthRoutes, requireAuth } from "./middleware/auth.js";
 
 function createGoogleAuth() {
@@ -46,6 +52,7 @@ const DAILY_ID = process.env.DAILY_SHEET_ID;         // DAILY ACCOUNTS workbook 
 const DAILY_TEMPLATE = process.env.DAILY_TEMPLATE_TAB || "FROMT";
 const MONTHLY_ID = process.env.MONTHLY_SHEET_ID;     // ASAL & VATTI workbook: one tab per year ("2026"), month blocks inside
 const MONTHLY_TAB = process.env.MONTHLY_TAB;         // optional: force one tab name instead of the year tab
+const MONTHLY_ACCOUNTS_ID = process.env.MONTHLY_ACCOUNTS_SHEET_ID; // MONTHLY ACCOUNTS workbook: one tab per year ("2022".."2027")
 const CC_TO_VATTI = process.env.CC_TO_VATTI === "true"; // default: C.C. (penalty) is NOT part of asal / vatti
 const LATEFEE_ID = process.env.LATEFEE_SHEET_ID;     // LATE FEES workbook: one tab per year, month blocks inside
 const DL_ID = process.env.DL_SHEET_ID;               // DL DETAILS workbook: one tab per DL customer ("DL-1", "DL-8" ...)
@@ -72,7 +79,7 @@ app.use(
     },
   })
 );
-app.use(express.json());
+app.use(express.json({ limit: "50mb" }));
 
 app.get("/", (req, res) => res.json({ ok: true, service: "skmt-backend" }));
 app.get("/health", (req, res) => res.json({ ok: true, service: "skmt-backend" }));
@@ -129,7 +136,37 @@ const send = (spreadsheetId, requests) => {
   return requests.every((q) => q.updateCells) ? retry(go) : go();   // plain cell writes are safe to repeat; inserts, deletes and copies are tried once
 };
 
-/* ---------- HP sheets ---------- */
+/* ---------- HP sheets & smart search index ---------- */
+const __serverDir = path.dirname(fileURLToPath(import.meta.url));
+const HP_INDEX_FILE = path.resolve(__serverDir, "../data/hp-index.json");
+const hpIndex = new Map();
+try {
+  if (fs.existsSync(HP_INDEX_FILE)) {
+    const raw = JSON.parse(fs.readFileSync(HP_INDEX_FILE, "utf8"));
+    for (const [k, v] of Object.entries(raw || {})) hpIndex.set(k, v);
+  }
+} catch {}
+function saveHpIndex(hpNo, c) {
+  if (!hpNo || !c) return;
+  hpIndex.set(String(hpNo), {
+    hpNo: String(hpNo),
+    name: c.name || "",
+    vehicleNo: c.vehicleNo || "",
+    phone: c.phones?.[0] || "",
+    balance: c.balance ?? 0,
+  });
+  try {
+    const dir = path.dirname(HP_INDEX_FILE);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(HP_INDEX_FILE, JSON.stringify(Object.fromEntries(hpIndex), null, 2), "utf8");
+  } catch {}
+}
+function nameFromTitle(title) {
+  return String(title || "")
+    .replace(/^\s*HP[\s_.-]*\d+\s*[-:.]?\s*/i, "")
+    .trim();
+}
+
 let cache = { at: 0, files: [] };
 async function listFiles() {
   if (Date.now() - cache.at < 60000) return cache.files;
@@ -144,9 +181,48 @@ async function listFiles() {
   cache = { at: Date.now(), files };
   return files;
 }
+async function listHpDirectory() {
+  const rawItems = FOLDER
+    ? (await listFiles()).map((f) => ({ id: f.id, title: f.name }))
+    : (await tabsOf(ID)).map((t) => ({ id: ID, title: t.title }));
+  const byHp = new Map();
+  for (const item of rawItems) {
+    const no = hpNum(item.title);
+    if (!no) continue;
+    const cached = hpIndex.get(no);
+    byHp.set(no, {
+      hpNo: no,
+      label: `HP-${no}`,
+      title: item.title,
+      name: cached?.name || nameFromTitle(item.title),
+      vehicleNo: cached?.vehicleNo || "",
+      phone: cached?.phone || "",
+      balance: cached?.balance ?? null,
+    });
+  }
+  return [...byHp.values()].sort((a, b) => Number(a.hpNo) - Number(b.hpNo));
+}
 async function locate(input) {
-  const want = hpNum(input);
-  if (!want) throw E(400, "Enter a valid HP number");
+  let want = hpNum(input);
+  if (!want) {
+    const q = String(input ?? "").trim().toLowerCase();
+    if (!q) throw E(400, "Enter an HP number, name, phone, or vehicle number");
+    const dir = await listHpDirectory();
+    const matches = dir.filter(
+      (x) =>
+        x.hpNo.includes(q) ||
+        x.label.toLowerCase().includes(q) ||
+        x.name.toLowerCase().includes(q) ||
+        x.vehicleNo.toLowerCase().includes(q) ||
+        x.phone.includes(q)
+    );
+    if (!matches.length) throw E(404, `No HP customer found matching "${input}"`);
+    if (matches.length > 1) {
+      const preview = matches.slice(0, 4).map((m) => `${m.label}${m.name ? ` (${m.name})` : ""}`).join(", ");
+      throw E(409, `Multiple customers match "${input}": ${preview}. Pick one from the suggestions.`);
+    }
+    want = matches[0].hpNo;
+  }
   let spreadsheetId = ID;
   if (FOLDER) {
     const hits = (await listFiles()).filter((f) => hpNum(f.name) === want);
@@ -224,8 +300,32 @@ async function recordLate(rec) {
 }
 
 /* ---------- API: customers ---------- */
+app.get("/api/customers", async (req, res) => {
+  try {
+    const list = await listHpDirectory();
+    const q = String(req.query.q ?? "").trim().toLowerCase();
+    const filtered = q
+      ? list.filter(
+          (x) =>
+            x.hpNo.includes(q) ||
+            x.label.toLowerCase().includes(q) ||
+            x.name.toLowerCase().includes(q) ||
+            x.vehicleNo.toLowerCase().includes(q) ||
+            x.phone.includes(q)
+        )
+      : list;
+    res.json({ list: filtered });
+  } catch (e) { fail(res, e); }
+});
+
 app.get("/api/customers/:hp", async (req, res) => {
-  try { res.json({ ...parseCustomer(await readHp(await locate(req.params.hp))), rule: RULE }); } catch (e) { fail(res, e); }
+  try {
+    const loc = await locate(req.params.hp);
+    const parsed = parseCustomer(await readHp(loc));
+    const resolvedHp = hpNum(parsed.hpNo) || hpNum(loc.tab.title) || hpNum(req.params.hp);
+    saveHpIndex(resolvedHp, parsed);
+    res.json({ ...parsed, rule: RULE });
+  } catch (e) { fail(res, e); }
 });
 
 /* ---------- API: payment (HP sheet -> daily book -> monthly sheet) ---------- */
@@ -278,6 +378,13 @@ app.post("/api/payments", async (req, res) => {
         catch (e) { console.error("late fee:", e.message); warnings.push("Late fees sheet: " + e.message); }
       }
       console.log(`Saved HP ${c.hpNo} receipt ${p.receiptNo} at row ${c.next.row}, late ${late.days} days, C.C. ${p.cc}`);
+      addAuditLog({
+        action: "HP_PAYMENT_SAVE",
+        status: warnings.length ? "warning" : "success",
+        req,
+        sessionId: req.sessionId,
+        details: `HP-${hpNum(c.hpNo) || hpNum(b.hpNo)} Receipt #${p.receiptNo} (${p.mode}) ₹${total}`,
+      });
       return { ok: true, row: c.next.row, sno: c.next.sno, balanceAfter: p.balanceAfter, late: { days: late.days, expected: late.amount, charged: p.cc }, warnings };
     });
     res.json(out);
@@ -347,6 +454,13 @@ app.delete("/api/payments/:hp/:rno", async (req, res) => {
         await step("Late fees sheet", LATEFEE_ID && cc > 0, () => removeLate(iso, rno));
       }
       console.log(`Deleted HP ${hp} receipt ${rno}`);
+      addAuditLog({
+        action: "HP_PAYMENT_DELETE",
+        status: warnings.length ? "warning" : "success",
+        req,
+        sessionId: req.sessionId,
+        details: `Deleted HP-${hp} Receipt #${rno}`,
+      });
       return { ok: true, deleted: { receiptNo: rno, principal, interest, cc }, warnings };
     });
     res.json(out);
@@ -447,6 +561,13 @@ app.put("/api/payments/:hp/:row", async (req, res) => {
       }
 
       console.log(`Edited HP ${hp} row ${rowNum} (receipt ${oldRno} -> ${newRno})`);
+      addAuditLog({
+        action: "HP_PAYMENT_EDIT",
+        status: warnings.length ? "warning" : "success",
+        req,
+        sessionId: req.sessionId,
+        details: `Edited HP-${hp} row ${rowNum} (Receipt #${oldRno} → #${newRno}, ₹${newTotal})`,
+      });
       return { ok: true, row: rowNum, receiptNo: newRno, warnings };
     });
     res.json(out);
@@ -455,6 +576,78 @@ app.put("/api/payments/:hp/:row", async (req, res) => {
 
 /* ---------- API: daily accounts ---------- */
 const EMPTY_DAY = { exists: false, rows: [], bf: 0, totals: { received: 0, paid: 0 }, box: 0, bag: 0, ac: 0 };
+const DEFAULT_DAILY_RECEIVED = [
+  "GL INTEREST",
+  "VL PROFIT",
+  "GL DOCUMENT",
+  "MONEY TRANSFER INCOME",
+  "CHEETU RECEIVED",
+  "CASH FROM BANK A/C",
+  "DOCUMENT",
+];
+const DEFAULT_DAILY_PAID = [
+  "RENT",
+  "SALARY",
+  "FLOWER",
+  "EB BILL",
+  "RECHARGE AIR FYBER",
+  "DEPOSIT INTEREST PAID",
+  "3 LAKHS COVER AMOUNT",
+  "CHEETU COVER AMOUNT",
+  "TEA & EXPENSES",
+  "PETROL / DIESEL",
+  "STAMP",
+  "BANK A/C DEPOSIT",
+];
+let dailySugCache = { at: 0, key: "", data: null };
+
+app.get("/api/daily/:date/suggestions", async (req, res) => {
+  try {
+    const iso = isoOrThrow(req.params.date);
+    const cacheKey = iso.slice(0, 7);
+    if (dailySugCache.data && dailySugCache.key === cacheKey && Date.now() - dailySugCache.at < 60000) {
+      return res.json(dailySugCache.data);
+    }
+
+    let stats = { received: [], paid: [] };
+    if (DAILY_ID) {
+      try {
+        const m = await monthTab(iso, false);
+        const grids = [];
+        if (m) grids.push(await readMonth(m.tab.title));
+        // Also check previous month tab for richer history
+        const tabs = m?.tabs || (await tabsOf(DAILY_ID));
+        const prevName = MONTHS[(Number(iso.slice(5, 7)) + 10) % 12];
+        const prevTab = tabs.find((t) => t.title === prevName);
+        if (prevTab && prevTab.title !== m?.tab?.title) {
+          grids.push(await readMonth(prevTab.title));
+        }
+        stats = collectDailyParticularsStats(grids);
+      } catch {}
+    }
+
+    const mergeTop = (used, defaults) => {
+      const out = [];
+      const seen = new Set();
+      for (const item of [...used, ...defaults]) {
+        if (!seen.has(item)) {
+          seen.add(item);
+          out.push(item);
+        }
+        if (out.length >= 10) break;
+      }
+      return out;
+    };
+
+    const data = {
+      received: mergeTop(stats.received, DEFAULT_DAILY_RECEIVED),
+      paid: mergeTop(stats.paid, DEFAULT_DAILY_PAID),
+    };
+    dailySugCache = { at: Date.now(), key: cacheKey, data };
+    res.json(data);
+  } catch (e) { fail(res, e); }
+});
+
 app.get("/api/daily/:date/session", async (req, res) => {
   try {
     const iso = isoOrThrow(req.params.date);
@@ -495,7 +688,16 @@ app.post("/api/daily", async (req, res) => {
     const received = Number(b.received) || 0, paid = Number(b.paid) || 0, particulars = String(b.particulars || "").trim().toUpperCase();
     if (!particulars) throw E(400, "Enter the particulars");
     if ((received > 0) === (paid > 0)) throw E(400, "Enter either a received or a paid amount");
-    res.json({ ok: true, ...(await queue(() => recordDaily(iso, { kind: "other", particulars, received, paid }))) });
+    const saved = await queue(() => recordDaily(iso, { kind: "other", particulars, received, paid }));
+    dailySugCache.at = 0;
+    addAuditLog({
+      action: "DAILY_ENTRY",
+      status: "success",
+      req,
+      sessionId: req.sessionId,
+      details: `${iso}: ${particulars} (${received > 0 ? `Received ₹${received}` : `Paid ₹${paid}`})`,
+    });
+    res.json({ ok: true, ...saved });
   } catch (e) { fail(res, e); }
 });
 
@@ -514,14 +716,126 @@ app.post("/api/daily/bag", async (req, res) => {
   } catch (e) { fail(res, e); }
 });
 
-/* ---------- API: monthly sheet ---------- */
+/* ---------- API: monthly accounts sheet ---------- */
 app.get("/api/monthly/:ym", async (req, res) => {
   try {
     const m = /^(\d{4})-(\d{2})$/.exec(req.params.ym);
     if (!m) throw E(400, "Invalid month");
-    const tab = await monthlyTab(m[1]);
-    const g = await read(MONTHLY_ID, tab.title, "A1:H800");
-    res.json(monthlySummary(parseMonth(g, Number(m[2]) - 1, null)));
+    if (!MONTHLY_ACCOUNTS_ID) throw E(400, "MONTHLY_ACCOUNTS_SHEET_ID is not set in .env");
+
+    const year = m[1];
+    const monthIdx = Number(m[2]) - 1;
+    const monthName = MONTHS[monthIdx];
+
+    const tabs = await tabsOf(MONTHLY_ACCOUNTS_ID);
+    const tab = tabs.find((t) => t.title.trim() === year || t.title.includes(year));
+    if (!tab) {
+      throw E(404, `No tab named "${year}" in the Monthly Accounts workbook.`);
+    }
+
+    const g = await read(MONTHLY_ACCOUNTS_ID, tab.title, "A1:E600");
+    const blocks = parseMonthlyAccountsYear(g);
+    const current = blocks.find((b) => b.monthIdx === monthIdx) || null;
+
+    const yearlyMonths = blocks.map((b) => ({
+      monthIdx: b.monthIdx,
+      month: b.month,
+      title: b.title,
+      hpInterest: b.hpInterest,
+      dlInterest: b.dlInterest,
+      glInterest: b.glInterest,
+      vlInterest: b.vlInterest,
+      documentIncome: b.documentIncome,
+      lateFees: b.lateFees,
+      otherIncome: b.otherIncome,
+      totalIncome: b.totalIncome,
+      expenses: b.expenses,
+      profit: b.profit,
+    }));
+
+    res.json({
+      month: monthName,
+      year,
+      summary: current
+        ? {
+            exists: true,
+            title: current.title,
+            hpInterest: current.hpInterest,
+            dlInterest: current.dlInterest,
+            glInterest: current.glInterest,
+            vlInterest: current.vlInterest,
+            documentIncome: current.documentIncome,
+            lateFees: current.lateFees,
+            miscIncome: current.miscIncome,
+            otherIncome: current.otherIncome,
+            totalIncome: current.totalIncome,
+            expenses: current.expenses,
+            profit: current.profit,
+            coverKaasu: current.coverKaasu,
+            finalProfit: current.finalProfit,
+            items: current.items,
+          }
+        : {
+            exists: false,
+            title: monthName,
+            hpInterest: 0,
+            dlInterest: 0,
+            glInterest: 0,
+            vlInterest: 0,
+            documentIncome: 0,
+            lateFees: 0,
+            miscIncome: 0,
+            otherIncome: 0,
+            totalIncome: 0,
+            expenses: 0,
+            profit: 0,
+            coverKaasu: 0,
+            finalProfit: null,
+            items: [],
+          },
+      yearlyMonths,
+    });
+  } catch (e) { fail(res, e); }
+});
+
+app.post("/api/monthly/entry", async (req, res) => {
+  try {
+    if (!MONTHLY_ACCOUNTS_ID) throw E(400, "MONTHLY_ACCOUNTS_SHEET_ID is not set in .env");
+    const b = req.body || {};
+    const m = /^(\d{4})-(\d{2})$/.exec(String(b.ym || "").trim());
+    if (!m) throw E(400, "Invalid month (expected YYYY-MM)");
+    const year = m[1];
+    const monthIdx = Number(m[2]) - 1;
+    const particulars = String(b.particulars || "").trim().toUpperCase();
+    const income = Number(b.income) || 0;
+    const expenses = Number(b.expenses) || 0;
+
+    if (!particulars) throw E(400, "Enter the particulars description");
+    if ((income > 0) === (expenses > 0) || income < 0 || expenses < 0) {
+      throw E(400, "Enter either an income or an expenses amount (> 0)");
+    }
+
+    const out = await queue(async () => {
+      const tabs = await tabsOf(MONTHLY_ACCOUNTS_ID);
+      const tab = tabs.find((t) => t.title.trim() === year || t.title.includes(year));
+      if (!tab) throw E(404, `No tab named "${year}" in the Monthly Accounts workbook.`);
+      const [g, f] = await Promise.all([
+        read(MONTHLY_ACCOUNTS_ID, tab.title, "A1:E600"),
+        read(MONTHLY_ACCOUNTS_ID, tab.title, "A1:E600", "FORMULA"),
+      ]);
+      const plan = planMonthlyAccountEntry(tab.sheetId, g, f, monthIdx, { particulars, income, expenses });
+      await send(MONTHLY_ACCOUNTS_ID, plan.requests);
+      return { ok: true, month: MONTHS[monthIdx], year, row: plan.row, action: plan.action };
+    });
+
+    addAuditLog({
+      action: "MONTHLY_ACCOUNT_ENTRY",
+      status: "success",
+      req,
+      sessionId: req.sessionId,
+      details: `${b.ym}: ${particulars} (${income > 0 ? `Income ₹${income}` : `Expense ₹${expenses}`})`,
+    });
+    res.json(out);
   } catch (e) { fail(res, e); }
 });
 
@@ -737,6 +1051,13 @@ app.post("/api/dl/transactions", async (req, res) => {
 
       const activeBalanceAfter = Math.round((dl.activeBalance - (hasClose ? closeEntry.amount : 0) + returnAmount) * 100) / 100;
       console.log(`Saved DL-${dl.dlLabel}: closed=${hasClose ? totalReceived : 0}, issued=${returnAmount}`);
+      addAuditLog({
+        action: "DL_TRANSACTION",
+        status: warnings.length ? "warning" : "success",
+        req,
+        sessionId: req.sessionId,
+        details: `DL-${dl.dlLabel}: Received ₹${hasClose ? totalReceived : 0}, Paid ₹${returnAmount}`,
+      });
       return {
         ok: true,
         closed: hasClose ? { row: closeEntry.row, sno: closeEntry.sno, principal: closeAmount, interest, total: totalReceived } : null,
@@ -789,6 +1110,13 @@ app.delete("/api/dl/:dl/latest", async (req, res) => {
       }
 
       console.log(`Undid latest DL-${dl.dlLabel} row ${last.row} (${last.isOpen ? "issued" : "closed"})`);
+      addAuditLog({
+        action: "DL_UNDO",
+        status: warnings.length ? "warning" : "success",
+        req,
+        sessionId: req.sessionId,
+        details: `Undid DL-${dl.dlLabel} row ${last.row} (${last.isOpen ? "removed_issue" : "reopened_closed"})`,
+      });
       return {
         ok: true,
         action: last.isOpen ? "removed_issue" : "reopened_closed",
@@ -886,9 +1214,129 @@ app.put("/api/dl/:dl/:row", async (req, res) => {
       }
 
       console.log(`Edited DL-${dl.dlLabel} row ${rowNum}`);
+      addAuditLog({
+        action: "DL_EDIT",
+        status: warnings.length ? "warning" : "success",
+        req,
+        sessionId: req.sessionId,
+        details: `Edited DL-${dl.dlLabel} row ${rowNum} (₹${newAmount}${newClosedIso ? `, Closed ${newClosedIso}, Int ₹${newInterest}` : ", OPEN"})`,
+      });
       return { ok: true, row: rowNum, warnings };
     });
     res.json(out);
+  } catch (e) { fail(res, e); }
+});
+
+/* ---------- SETTINGS: AUDIT LOGS, SESSIONS & BACKUP ---------- */
+app.get("/api/settings/audit", (req, res) => {
+  try {
+    res.json(getAuditSnapshot(req.sessionId));
+  } catch (e) { fail(res, e); }
+});
+
+app.post("/api/settings/sessions/:id/revoke", (req, res) => {
+  try {
+    const id = String(req.params.id || "").trim();
+    if (!id) throw E(400, "Session ID is required");
+    if (id === req.sessionId) throw E(400, "Use Logout to sign out of the current device");
+    const ok = revokeSession(id);
+    if (!ok) throw E(404, "Session not found");
+    addAuditLog({
+      action: "SESSION_REVOKED",
+      status: "warning",
+      req,
+      sessionId: req.sessionId,
+      details: `Signed out remote device session (${id.slice(0, 8)}…)`,
+    });
+    res.json({ ok: true });
+  } catch (e) { fail(res, e); }
+});
+
+app.post("/api/settings/sessions/revoke-others", (req, res) => {
+  try {
+    const count = revokeOtherSessions(req.sessionId);
+    addAuditLog({
+      action: "REVOKE_OTHER_SESSIONS",
+      status: "warning",
+      req,
+      sessionId: req.sessionId,
+      details: `Signed out ${count} other active device(s)`,
+    });
+    res.json({ ok: true, revokedCount: count });
+  } catch (e) { fail(res, e); }
+});
+
+app.get("/api/settings/backup/export", async (req, res) => {
+  try {
+    const targets = await collectBackupTargets({
+      listFiles,
+      env: {
+        ID,
+        FOLDER,
+        DAILY_ID,
+        MONTHLY_ID,
+        MONTHLY_ACCOUNTS_ID,
+        LATEFEE_ID,
+        DL_ID,
+        DL_INTEREST_ID,
+      },
+    });
+    if (!targets.length) throw E(400, "No Google Sheets are configured in .env to back up.");
+    const result = await exportFullBackupZip({ drive, sheets, retry, targets });
+    const sizeMb = (result.buffer.length / (1024 * 1024)).toFixed(2);
+    addAuditLog({
+      action: "BACKUP_EXPORT",
+      status: result.errors.length ? "warning" : "success",
+      req,
+      sessionId: req.sessionId,
+      details: `Exported ${result.workbookCount} workbook(s) (${sizeMb} MB)${result.errors.length ? `, ${result.errors.length} warning(s)` : ""}`,
+    });
+    res.setHeader("Content-Type", "application/zip");
+    res.setHeader("Content-Disposition", `attachment; filename="${result.filename}"`);
+    res.setHeader("X-Backup-Filename", result.filename);
+    res.send(result.buffer);
+  } catch (e) { fail(res, e); }
+});
+
+app.post("/api/settings/backup/preview", async (req, res) => {
+  try {
+    const b64 = String(req.body?.zipBase64 || "").trim();
+    if (!b64) throw E(400, "Backup ZIP data is required");
+    const zipBuffer = Buffer.from(b64, "base64");
+    const preview = await previewBackupZip(zipBuffer);
+    res.json(preview);
+  } catch (e) { fail(res, e); }
+});
+
+app.post("/api/settings/backup/import", async (req, res) => {
+  try {
+    const b64 = String(req.body?.zipBase64 || "").trim();
+    const spreadsheetIds = Array.isArray(req.body?.spreadsheetIds) ? req.body.spreadsheetIds : null;
+    if (!b64) throw E(400, "Backup ZIP data is required");
+    const zipBuffer = Buffer.from(b64, "base64");
+
+    const out = await queue(() =>
+      restoreBackupZip({
+        zipBuffer,
+        spreadsheetIds,
+        sheets,
+        retry,
+        clearCaches: () => {
+          tabCache.clear();
+          cache = { at: 0, files: [] };
+          dlDirCache = { at: 0, list: [] };
+        },
+      })
+    );
+
+    addAuditLog({
+      action: "BACKUP_IMPORT",
+      status: out.warnings.length ? "warning" : "success",
+      req,
+      sessionId: req.sessionId,
+      details: `Restored ${out.restoredCount}/${out.totalSelected} workbook(s) from ZIP`,
+    });
+    res.json({ ok: true, ...out });
   } catch (e) { fail(res, e); }
 });
 

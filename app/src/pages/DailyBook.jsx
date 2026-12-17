@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { getDaily, addDaily, setBag } from "../services/api.js";
+import { getDaily, addDaily, setBag, getDailySuggestions } from "../services/api.js";
 
 const inr = (v) => "₹ " + (Number(v) || 0).toLocaleString("en-IN");
 const today = () => {
@@ -12,15 +12,29 @@ const yesterday = () => {
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 };
 
-const QUICK_PARTICULARS = [
-  "DL LOAN",
-  "CHEETU",
-  "SHOP RENT",
-  "STAFF SALARY",
-  "TEA & EXPENSES",
-  "CURRENT BILL",
-  "DIESEL / PETROL",
-];
+const DEFAULT_SUGGESTIONS = {
+  received: [
+    "GL INTEREST",
+    "VL PROFIT",
+    "GL DOCUMENT",
+    "MONEY TRANSFER INCOME",
+    "CHEETU RECEIVED",
+    "CASH FROM BANK A/C",
+    "DOCUMENT",
+  ],
+  paid: [
+    "RENT",
+    "SALARY",
+    "FLOWER",
+    "EB BILL",
+    "RECHARGE AIR FYBER",
+    "DEPOSIT INTEREST PAID",
+    "3 LAKHS COVER AMOUNT",
+    "CHEETU COVER AMOUNT",
+    "TEA & EXPENSES",
+    "PETROL / DIESEL",
+  ],
+};
 
 const dmy = (iso) => {
   if (!iso) return "—";
@@ -118,6 +132,7 @@ export default function Daily() {
   const [msg, setMsg] = useState({ t: "", ok: false });
   const [formMsg, setFormMsg] = useState({ t: "", ok: false });
   const [confirmAddOpen, setConfirmAddOpen] = useState(false);
+  const [suggestions, setSuggestions] = useState(DEFAULT_SUGGESTIONS);
 
   const load = async (targetDate = date) => {
     try {
@@ -134,6 +149,12 @@ export default function Daily() {
     let cancelled = false;
     setMsg({ t: "", ok: false });
     setFormMsg({ t: "", ok: false });
+    getDailySuggestions(date)
+      .then((res) => {
+        if (cancelled) return;
+        if (res?.received && res?.paid) setSuggestions(res);
+      })
+      .catch(() => {});
     getDaily(date)
       .then((x) => {
         if (cancelled) return;
@@ -169,6 +190,9 @@ export default function Daily() {
       setAmt("");
       setFormMsg({ t: `Entry recorded in ${r.tab}, row ${r.row}!`, ok: true });
       await load();
+      getDailySuggestions(date)
+        .then((res) => { if (res?.received && res?.paid) setSuggestions(res); })
+        .catch(() => {});
     } catch (er) {
       setConfirmAddOpen(false);
       setFormMsg({ t: er.message, ok: false });
@@ -478,8 +502,10 @@ export default function Daily() {
               className="input-primary"
             />
             <div className="quick-tags-strip">
-              <span className="quick-tag-label">Quick suggestions:</span>
-              {QUICK_PARTICULARS.map((suggestion) => (
+              <span className="quick-tag-label">
+                {kind === "received" ? "Received shortcuts:" : "Paid shortcuts:"}
+              </span>
+              {(suggestions[kind] || DEFAULT_SUGGESTIONS[kind]).map((suggestion) => (
                 <button
                   key={suggestion}
                   type="button"

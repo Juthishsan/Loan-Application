@@ -155,3 +155,47 @@ export function planDlDelete(ctx, g, iso, dlLabel, direction, amount) {
     row: hit.row,
   };
 }
+
+/**
+ * Analyze Daily Accounts grids and return the most frequently used *common, reusable*
+ * manual particulars separately for Received and Paid (filtering out HP/DL/GL/AMOUNT
+ * customer-specific loan lines, receipt numbers, and math breakdowns).
+ */
+export function collectDailyParticularsStats(grids) {
+  const recCounts = new Map();
+  const paidCounts = new Map();
+
+  const isCommonTerm = (part) => {
+    if (!part || part.length < 2 || part.length > 32) return false;
+    if (/^(HP|DL|GL|VL|ODL)[\s-]*\d/i.test(part)) return false;
+    if (/^AMOUNT\b/i.test(part)) return false;
+    if (/\bDUE\b/i.test(part)) return false;
+    if (/(^|\s)R\.\d+/i.test(part)) return false;
+    if (/\d+\s*[+\-]\s*\d+/.test(part)) return false;
+    if (/\d{3,}/.test(part)) return false;
+    return true;
+  };
+
+  for (const g of grids) {
+    if (!Array.isArray(g)) continue;
+    for (const b of parseBlocks(g)) {
+      for (const r of b.rows) {
+        const part = String(r.particulars || "").trim().toUpperCase().replace(/\s+/g, " ");
+        if (!isCommonTerm(part)) continue;
+        if (r.received > 0) recCounts.set(part, (recCounts.get(part) || 0) + 1);
+        if (r.paid > 0) paidCounts.set(part, (paidCounts.get(part) || 0) + 1);
+      }
+    }
+  }
+
+  const top = (map) =>
+    [...map.entries()]
+      .filter(([, count]) => count >= 2)
+      .sort((a, b) => b[1] - a[1])
+      .map(([name]) => name);
+
+  return {
+    received: top(recCounts),
+    paid: top(paidCounts),
+  };
+}

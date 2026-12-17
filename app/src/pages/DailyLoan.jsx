@@ -646,6 +646,8 @@ export default function DailyLoan() {
   const [directory, setDirectory] = useState([]);
   const [dirFilter, setDirFilter] = useState("");
   const [dirLoading, setDirLoading] = useState(false);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [activeSuggestion, setActiveSuggestion] = useState(-1);
 
   const showToast = (type, title, message, details = "") => {
     setToast({ type, title, message, details, id: Date.now() });
@@ -660,6 +662,11 @@ export default function DailyLoan() {
         const next = { in: res.dlIn, out: res.dlOut || 0 };
         setSessionStats(next);
         saveDlSession(next);
+      })
+      .catch(() => {});
+    listDlCustomers()
+      .then((res) => {
+        if (!cancelled && Array.isArray(res?.list)) setDirectory(res.list);
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -892,6 +899,20 @@ export default function DailyLoan() {
     setBusy(false);
   };
 
+  const dlSuggestions = dlInput.trim()
+    ? directory
+        .filter((item) => {
+          const q = dlInput.toLowerCase().trim();
+          return (
+            String(item.dlNo).toLowerCase().includes(q) ||
+            String(item.key).toLowerCase().includes(q) ||
+            String(item.name).toLowerCase().includes(q) ||
+            String(item.phone).includes(q)
+          );
+        })
+        .slice(0, 8)
+    : [];
+
   const filteredDir = directory.filter((item) => {
     if (!dirFilter.trim()) return true;
     const q = dirFilter.toLowerCase().trim();
@@ -1021,48 +1042,101 @@ export default function DailyLoan() {
               </button>
             </div>
 
-            <div className="search-bar-wrap">
-              <div className="search-input-box">
-                <span className="search-icon">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <circle cx="11" cy="11" r="8" />
-                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
-                  </svg>
-                </span>
-                <input
-                  type="text"
-                  value={dlInput}
-                  onChange={(e) => {
-                    setDlInput(e.target.value);
-                    setC(null);
-                  }}
-                  placeholder="Enter DL Number (e.g. 8, DL-8, 18(2), 46)"
-                  className="search-input"
-                  onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), search())}
-                />
-                {dlInput && (
-                  <button
-                    type="button"
-                    className="clear-btn"
-                    onClick={() => {
-                      setDlInput("");
+            <div className="search-autocomplete-wrap">
+              <div className="search-bar-wrap">
+                <div className="search-input-box">
+                  <span className="search-icon">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <circle cx="11" cy="11" r="8" />
+                      <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                    </svg>
+                  </span>
+                  <input
+                    type="text"
+                    value={dlInput}
+                    onFocus={() => setShowSuggestions(true)}
+                    onBlur={() => setTimeout(() => setShowSuggestions(false), 160)}
+                    onChange={(e) => {
+                      setDlInput(e.target.value);
                       setC(null);
+                      setShowSuggestions(true);
+                      setActiveSuggestion(-1);
                     }}
-                  >
-                    ✕
-                  </button>
-                )}
+                    placeholder="Search by DL No, Name, or Phone (e.g. 8, 18(2), Vimala)"
+                    className="search-input"
+                    onKeyDown={(e) => {
+                      if (e.key === "ArrowDown" && dlSuggestions.length > 0) {
+                        e.preventDefault();
+                        setShowSuggestions(true);
+                        setActiveSuggestion((i) => Math.min(i + 1, dlSuggestions.length - 1));
+                      } else if (e.key === "ArrowUp" && dlSuggestions.length > 0) {
+                        e.preventDefault();
+                        setActiveSuggestion((i) => Math.max(i - 1, 0));
+                      } else if (e.key === "Escape") {
+                        setShowSuggestions(false);
+                      } else if (e.key === "Enter") {
+                        e.preventDefault();
+                        if (showSuggestions && activeSuggestion >= 0 && dlSuggestions[activeSuggestion]) {
+                          setShowSuggestions(false);
+                          search(dlSuggestions[activeSuggestion].key);
+                        } else {
+                          setShowSuggestions(false);
+                          search();
+                        }
+                      }
+                    }}
+                  />
+                  {dlInput && (
+                    <button
+                      type="button"
+                      className="clear-btn"
+                      onClick={() => {
+                        setDlInput("");
+                        setC(null);
+                        setShowSuggestions(false);
+                      }}
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+                <button type="button" className="btn-search" onClick={() => { setShowSuggestions(false); search(); }} disabled={busy}>
+                  {busy ? (
+                    <span className="spinner-inline" />
+                  ) : (
+                    <>
+                      <span>Search</span>
+                      <span className="shortcut-tag">↵</span>
+                    </>
+                  )}
+                </button>
               </div>
-              <button type="button" className="btn-search" onClick={() => search()} disabled={busy}>
-                {busy ? (
-                  <span className="spinner-inline" />
-                ) : (
-                  <>
-                    <span>Search</span>
-                    <span className="shortcut-tag">↵</span>
-                  </>
-                )}
-              </button>
+
+              {showSuggestions && dlSuggestions.length > 0 && !c && (
+                <div className="search-suggestions-dropdown" role="listbox">
+                  {dlSuggestions.map((item, idx) => (
+                    <button
+                      key={`${item.key}-${idx}`}
+                      type="button"
+                      className={`search-suggestion-item ${idx === activeSuggestion ? "active" : ""}`}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        setShowSuggestions(false);
+                        search(item.key);
+                      }}
+                    >
+                      <span className="ss-badge dl">{item.dlNo}</span>
+                      <div className="ss-main">
+                        <span className="ss-name">{item.name || "—"}</span>
+                        {item.phone && <span className="ss-meta">{item.phone}</span>}
+                      </div>
+                      {item.baseAmount > 0 && (
+                        <span className="ss-bal mono">{inr(item.baseAmount)}</span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Quick DL Directory Drawer */}
