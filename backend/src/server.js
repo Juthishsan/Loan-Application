@@ -11,7 +11,8 @@ import { cellReq, parseMonth, monthlySummary, monthlyRequests, hpClearRequests, 
 import { lateFee, parseLate, lateRequests, lateRemoveRequests, lateSummary } from "./services/latefees.js";
 import { MONTHS, parseBlocks, summary, planEntry, planBag, planDelete, planDlDelete, lastBoxRef, collectDailyParticularsStats } from "./services/accounts.js";
 import { parseDlInput, findDlBlocks, parseDlCustomer, buildDlTransactionReqs, buildDlEditReqs, buildDlUndoReqs, parseDlInterest, dlInterestRequests, dlInterestRemoveRequests } from "./services/dlmap.js";
-import { parseMonthlyAccountsYear, planMonthlyAccountEntry, planMonthlyAccountAdjust, classifyDailyForMonthly } from "./services/monthlyaccounts.js";
+import { parseMonthlyAccountsYear, planMonthlyAccountEntry, planMonthlyAccountAdjust, planMonthlyAccountUpdate, planMonthlyAccountDelete, classifyDailyForMonthly } from "./services/monthlyaccounts.js";
+import { parseDocFeesMonth, planDocFeeEntry } from "./services/docfees.js";
 import { addAuditLog, getAuditSnapshot, revokeSession, revokeOtherSessions } from "./services/audit.js";
 import { collectBackupTargets, exportFullBackupZip, previewBackupZip, restoreBackupZip } from "./services/backup.js";
 import { registerAuthRoutes, requireAuth } from "./middleware/auth.js";
@@ -53,6 +54,7 @@ const DAILY_TEMPLATE = process.env.DAILY_TEMPLATE_TAB || "FROMT";
 const MONTHLY_ID = process.env.MONTHLY_SHEET_ID;     // ASAL & VATTI workbook: one tab per year ("2026"), month blocks inside
 const MONTHLY_TAB = process.env.MONTHLY_TAB;         // optional: force one tab name instead of the year tab
 const MONTHLY_ACCOUNTS_ID = process.env.MONTHLY_ACCOUNTS_SHEET_ID; // MONTHLY ACCOUNTS workbook: one tab per year ("2022".."2027")
+const DOCFEE_ID = process.env.DOCFEE_SHEET_ID;       // DOCUMENT FEES workbook: one tab per year ("2022".."2026")
 const CC_TO_VATTI = process.env.CC_TO_VATTI === "true"; // default: C.C. (penalty) is NOT part of asal / vatti
 const LATEFEE_ID = process.env.LATEFEE_SHEET_ID;     // LATE FEES workbook: one tab per year, month blocks inside
 const DL_ID = process.env.DL_SHEET_ID;               // DL DETAILS workbook: one tab per DL customer ("DL-1", "DL-8" ...)
@@ -306,6 +308,25 @@ async function syncMonthlyAccount(iso, { particulars, incomeDelta = 0, expensesD
   if (!plan) return false;
   await send(MONTHLY_ACCOUNTS_ID, plan.requests);
   return true;
+}
+
+/* ---------- DOCUMENT FEES SHEET ---------- */
+async function recordDocFee(iso, { hp = "-", rhp = "-", amount }) {
+  if (!DOCFEE_ID || !(Number(amount) > 0)) return false;
+  const year = iso.slice(0, 4);
+  const monthIdx = Number(iso.slice(5, 7)) - 1;
+  const tabs = await tabsOf(DOCFEE_ID);
+  const tab = tabs.find((t) => t.title.trim() === year || t.title.includes(year));
+  if (!tab) return false;
+  const g = await read(DOCFEE_ID, tab.title, "A1:F600");
+  const plan = planDocFeeEntry(tab.sheetId, g, monthIdx, {
+    dateIso: iso,
+    hp: String(hp || "-").trim() || "-",
+    rhp: String(rhp || "-").trim() || "-",
+    amount: Number(amount),
+  });
+  await send(DOCFEE_ID, plan.requests);
+  return { row: plan.row };
 }
 
 /* ---------- LATE FEES SHEET ---------- */
@@ -750,6 +771,13 @@ app.post("/api/daily", async (req, res) => {
           console.error("daily -> monthly accounts:", e.message);
         }
       }
+      if (monthlyItem && norm(monthlyItem.particulars) === "DOCUMENT" && monthlyItem.income > 0 && DOCFEE_ID) {
+        try {
+          await recordDocFee(iso, { amount: monthlyItem.income });
+        } catch (e) {
+          console.error("daily -> doc fees:", e.message);
+        }
+      }
       return r;
     });
     dailySugCache.at = 0;
@@ -839,6 +867,19 @@ app.get("/api/monthly/:ym", async (req, res) => {
       } catch {}
     }
 
+    let liveDocFees = 0;
+    if (DOCFEE_ID) {
+      try {
+        const dfTabs = await tabsOf(DOCFEE_ID);
+        const dfTab = dfTabs.find((t) => t.title.trim() === year || t.title.includes(year));
+        if (dfTab) {
+          const dg = await read(DOCFEE_ID, dfTab.title, "A1:F600");
+          const dfParsed = parseDocFeesMonth(dg, monthIdx);
+          if (dfParsed) liveDocFees = dfParsed.totalAmount || 0;
+        }
+      } catch {}
+    }
+
     const dailyMap = new Map(); // norm(part) -> { particulars, income, expenses }
     if (DAILY_ID) {
       try {
@@ -879,6 +920,7 @@ app.get("/api/monthly/:ym", async (req, res) => {
     if (liveHpVatti > 0) upsertMax("INTEREST", liveHpVatti, 0);
     if (liveDlInterest > 0) upsertMax("DL INTEREST", liveDlInterest, 0);
     if (liveLateFees > 0) upsertMax("LATE FEES", liveLateFees, 0);
+    if (liveDocFees > 0) upsertMax("DOCUMENT", liveDocFees, 0);
     for (const dItem of dailyMap.values()) {
       upsertMax(dItem.particulars, dItem.income, dItem.expenses);
     }
@@ -1027,7 +1069,29 @@ app.post("/api/monthly/entry", async (req, res) => {
       ]);
       const plan = planMonthlyAccountEntry(tab.sheetId, g, f, monthIdx, { particulars, income, expenses });
       await send(MONTHLY_ACCOUNTS_ID, plan.requests);
-      return { ok: true, month: MONTHS[monthIdx], year, row: plan.row, action: plan.action };
+      let docFeeRow = null;
+      let docFeeWarning = null;
+      if (DOCFEE_ID && income > 0 && /\b(DOCUMENT|HP\s*DOC|DOC\s*CHARGES?)\b/i.test(particulars)) {
+        try {
+          const todayIso = new Date().toISOString().slice(0, 10);
+          const rawDate = String(b.docDate || "").trim();
+          const docIso = /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
+            ? rawDate
+            : todayIso.startsWith(b.ym)
+              ? todayIso
+              : `${b.ym}-01`;
+          const docRes = await recordDocFee(docIso, {
+            hp: b.docHp || "-",
+            rhp: b.docRhp || "-",
+            amount: income,
+          });
+          if (docRes && docRes.row) docFeeRow = docRes.row;
+        } catch (e) {
+          console.error("monthly entry -> doc fees:", e.message);
+          docFeeWarning = e.message;
+        }
+      }
+      return { ok: true, month: MONTHS[monthIdx], year, row: plan.row, action: plan.action, docFeeRow, docFeeWarning };
     });
 
     addAuditLog({
@@ -1036,6 +1100,87 @@ app.post("/api/monthly/entry", async (req, res) => {
       req,
       sessionId: req.sessionId,
       details: `${b.ym}: ${particulars} (${income > 0 ? `Income ₹${income}` : `Expense ₹${expenses}`})`,
+    });
+    res.json(out);
+  } catch (e) { fail(res, e); }
+});
+
+app.put("/api/monthly/entry", async (req, res) => {
+  try {
+    if (!MONTHLY_ACCOUNTS_ID) throw E(400, "MONTHLY_ACCOUNTS_SHEET_ID is not set in .env");
+    const b = req.body || {};
+    const m = /^(\d{4})-(\d{2})$/.exec(String(b.ym || "").trim());
+    if (!m) throw E(400, "Invalid month (expected YYYY-MM)");
+    const year = m[1];
+    const monthIdx = Number(m[2]) - 1;
+    const row = b.row ? Number(b.row) : null;
+    const oldParticulars = String(b.oldParticulars || "").trim().toUpperCase();
+    const particulars = String(b.particulars || "").trim().toUpperCase();
+    const income = Number(b.income) || 0;
+    const expenses = Number(b.expenses) || 0;
+
+    if (!particulars) throw E(400, "Enter the particulars description");
+    if (income < 0 || expenses < 0) throw E(400, "Amounts cannot be negative");
+    if (income > 0 && expenses > 0) throw E(400, "Enter either an income or an expenses amount, not both");
+
+    const out = await queue(async () => {
+      const tabs = await tabsOf(MONTHLY_ACCOUNTS_ID);
+      const tab = tabs.find((t) => t.title.trim() === year || t.title.includes(year));
+      if (!tab) throw E(404, `No tab named "${year}" in the Monthly Accounts workbook.`);
+      const [g, f] = await Promise.all([
+        read(MONTHLY_ACCOUNTS_ID, tab.title, "A1:E600"),
+        read(MONTHLY_ACCOUNTS_ID, tab.title, "A1:E600", "FORMULA"),
+      ]);
+      const plan = planMonthlyAccountUpdate(tab.sheetId, g, f, monthIdx, {
+        row,
+        oldParticulars,
+        particulars,
+        income,
+        expenses,
+      });
+      await send(MONTHLY_ACCOUNTS_ID, plan.requests);
+      return { ok: true, month: MONTHS[monthIdx], year, row: plan.row, action: plan.action, particulars: plan.particulars || particulars };
+    });
+
+    addAuditLog({
+      action: "MONTHLY_ACCOUNT_EDIT",
+      status: "success",
+      req,
+      sessionId: req.sessionId,
+      details: `${b.ym}: ${particulars} (${income > 0 ? `Income ₹${income}` : expenses > 0 ? `Expense ₹${expenses}` : "₹0"})`,
+    });
+    res.json(out);
+  } catch (e) { fail(res, e); }
+});
+
+app.delete("/api/monthly/entry", async (req, res) => {
+  try {
+    if (!MONTHLY_ACCOUNTS_ID) throw E(400, "MONTHLY_ACCOUNTS_SHEET_ID is not set in .env");
+    const b = req.body || {};
+    const m = /^(\d{4})-(\d{2})$/.exec(String(b.ym || "").trim());
+    if (!m) throw E(400, "Invalid month (expected YYYY-MM)");
+    const year = m[1];
+    const monthIdx = Number(m[2]) - 1;
+    const row = b.row ? Number(b.row) : null;
+    const particulars = String(b.particulars || "").trim().toUpperCase();
+    if (!row && !particulars) throw E(400, "Missing row or particulars to delete");
+
+    const out = await queue(async () => {
+      const tabs = await tabsOf(MONTHLY_ACCOUNTS_ID);
+      const tab = tabs.find((t) => t.title.trim() === year || t.title.includes(year));
+      if (!tab) throw E(404, `No tab named "${year}" in the Monthly Accounts workbook.`);
+      const g = await read(MONTHLY_ACCOUNTS_ID, tab.title, "A1:E600");
+      const plan = planMonthlyAccountDelete(tab.sheetId, g, monthIdx, { row, particulars });
+      await send(MONTHLY_ACCOUNTS_ID, plan.requests);
+      return { ok: true, month: MONTHS[monthIdx], year, row: plan.row, particulars: plan.particulars };
+    });
+
+    addAuditLog({
+      action: "MONTHLY_ACCOUNT_DELETE",
+      status: "success",
+      req,
+      sessionId: req.sessionId,
+      details: `${b.ym}: Deleted ${out.particulars} (row ${out.row})`,
     });
     res.json(out);
   } catch (e) { fail(res, e); }
@@ -1498,6 +1643,7 @@ app.get("/api/settings/backup/export", async (req, res) => {
         DAILY_ID,
         MONTHLY_ID,
         MONTHLY_ACCOUNTS_ID,
+        DOCFEE_ID,
         LATEFEE_ID,
         DL_ID,
         DL_INTEREST_ID,

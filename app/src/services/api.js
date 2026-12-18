@@ -96,6 +96,18 @@ export const addDaily = (entry) => post("/api/daily", entry);
 export const setBag = (entry) => post("/api/daily/bag", entry);
 export const getMonthly = (ym) => call(`/api/monthly/${ym}`);
 export const addMonthlyEntry = (entry) => post("/api/monthly/entry", entry);
+export const updateMonthlyEntry = (entry) =>
+  call("/api/monthly/entry", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(entry),
+  });
+export const deleteMonthlyEntry = (entry) =>
+  call("/api/monthly/entry", {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(entry),
+  });
 export const getLateFees = (ym) => call(`/api/latefees/${ym}`);
 
 export const listDlCustomers = () => call("/api/dl");

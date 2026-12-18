@@ -20,6 +20,7 @@ export async function collectBackupTargets({ listFiles, env }) {
   addTarget(env.DAILY_ID, "Daily_Accounts", "Daily_Accounts");
   addTarget(env.MONTHLY_ID, "Monthly_Asal_Vatti", "Monthly_Asal_Vatti");
   addTarget(env.MONTHLY_ACCOUNTS_ID, "Monthly_Accounts", "Monthly_Accounts");
+  addTarget(env.DOCFEE_ID, "Document_Fees", "Document_Fees");
   addTarget(env.LATEFEE_ID, "Late_Fees", "Late_Fees");
   addTarget(env.DL_ID, "DL_Details", "DL_Details");
   addTarget(env.DL_INTEREST_ID, "DL_Interest", "DL_Interest");

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { getMonthly, addMonthlyEntry } from "../services/api.js";
+import { getMonthly, addMonthlyEntry, updateMonthlyEntry, deleteMonthlyEntry } from "../services/api.js";
 
 const inr = (v) => "₹ " + (Number(v) || 0).toLocaleString("en-IN");
 const currentYm = () => {
@@ -111,6 +111,265 @@ function AddMonthlyConfirmModal({ open, data, onConfirm, onCancel, busy }) {
   );
 }
 
+function EditMonthlyModal({ item, monthName, year, onSave, onCancel, busy, error }) {
+  const [particulars, setParticulars] = useState("");
+  const [kind, setKind] = useState("income");
+  const [amount, setAmount] = useState("");
+
+  useEffect(() => {
+    if (!item) return;
+    setParticulars(item.particulars || "");
+    if ((item.expenses || 0) > 0 && !(item.income > 0)) {
+      setKind("expenses");
+      setAmount(String(item.expenses || 0));
+    } else {
+      setKind("income");
+      setAmount(String(item.income || 0));
+    }
+  }, [item]);
+
+  if (!item) return null;
+
+  const origIsIncome = (item.income || 0) > 0;
+  const origVal = origIsIncome ? item.income : item.expenses || 0;
+  const nextVal = Number(amount) || 0;
+  const isIncome = kind === "income";
+
+  const submit = (e) => {
+    e.preventDefault();
+    const cleanPart = particulars.trim().toUpperCase();
+    if (!cleanPart || nextVal < 0) return;
+    onSave({
+      row: item.row || null,
+      oldParticulars: item.particulars,
+      particulars: cleanPart,
+      income: isIncome ? nextVal : 0,
+      expenses: !isIncome ? nextVal : 0,
+    });
+  };
+
+  return (
+    <div className="modal-overlay" onClick={() => !busy && onCancel()}>
+      <div className="modal-dialog save-confirm-dialog" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-top">
+          <div className="modal-icon-wrap save">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+              <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+            </svg>
+          </div>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <h3 className="modal-heading">Edit Monthly Entry</h3>
+            <p className="modal-subheading">
+              {monthName} {year}{item.row ? ` • Sheet Row #${item.row}` : " • New Sheet Row"}
+            </p>
+          </div>
+          <button type="button" className="modal-close-x" onClick={onCancel} disabled={busy} title="Close">
+            ✕
+          </button>
+        </div>
+
+        <form onSubmit={submit}>
+          <div className="modal-body-content" style={{ display: "grid", gap: 14 }}>
+            <div className="modal-meta-grid">
+              <div className="modal-meta-cell">
+                <span className="mm-label">ORIGINAL PARTICULARS</span>
+                <span className="mm-value">{item.particulars}</span>
+              </div>
+              <div className="modal-meta-cell">
+                <span className="mm-label">ORIGINAL {origIsIncome ? "INCOME" : "EXPENSES"}</span>
+                <span className={`mm-value mono ${origIsIncome ? "text-emerald" : "text-rose"}`}>
+                  {inr(origVal)}
+                </span>
+              </div>
+            </div>
+
+            <div>
+              <label className="field-lbl">
+                <span className="field-en">Particulars</span>
+                <span className="field-ta" lang="ta">விபரம்</span>
+              </label>
+              <input
+                type="text"
+                className="input-primary"
+                value={particulars}
+                onChange={(e) => setParticulars(e.target.value)}
+                required
+                disabled={busy}
+              />
+            </div>
+
+            <div>
+              <label className="field-lbl">
+                <span className="field-en">Entry Type</span>
+              </label>
+              <div className="seg-switch">
+                <button
+                  type="button"
+                  className={`seg-btn green ${isIncome ? "active" : ""}`}
+                  onClick={() => setKind("income")}
+                  disabled={busy}
+                >
+                  ↓ Income (வரவு)
+                </button>
+                <button
+                  type="button"
+                  className={`seg-btn red ${!isIncome ? "active" : ""}`}
+                  onClick={() => setKind("expenses")}
+                  disabled={busy}
+                >
+                  ↑ Expenses (செலவு)
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="field-lbl">
+                <span className="field-en">Amount</span>
+                <span className="field-ta" lang="ta">தொகை</span>
+              </label>
+              <div className="currency-input-wrap">
+                <span className="currency-prefix">₹</span>
+                <input
+                  type="text"
+                  className="input-currency"
+                  inputMode="decimal"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ""))}
+                  placeholder="0"
+                  disabled={busy}
+                />
+              </div>
+            </div>
+
+            <div className="save-total-strip" style={{ marginTop: 2 }}>
+              <div>
+                <div className="save-total-lbl">UPDATED {isIncome ? "INCOME" : "EXPENSES"}</div>
+                <div className="save-total-ta">{particulars.trim().toUpperCase() || "—"}</div>
+              </div>
+              <div className="save-total-val mono">{inr(nextVal)}</div>
+            </div>
+
+            <div className="save-sheets-box" style={{ marginTop: 0 }}>
+              <span className="save-sheets-title">GOOGLE SHEET TO UPDATE</span>
+              <div className="save-sheets-list">
+                <span className="save-sheet-pill">Monthly Accounts ({year} • {monthName})</span>
+              </div>
+            </div>
+
+            {error && (
+              <div className="alert-banner alert-error">
+                <span className="alert-icon">⚠</span>
+                <span>{error}</span>
+              </div>
+            )}
+          </div>
+
+          <div className="modal-footer-btns">
+            <button type="button" className="btn-modal-cancel" onClick={onCancel} disabled={busy}>
+              Cancel
+            </button>
+            <button type="submit" className="btn-modal-confirm-save" disabled={busy || !particulars.trim()}>
+              {busy ? (
+                <>
+                  <span className="spinner-inline" />
+                  <span>Updating Sheet…</span>
+                </>
+              ) : (
+                <span>✓ Save Changes</span>
+              )}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function DeleteMonthlyConfirmModal({ item, monthName, year, onConfirm, onCancel, busy, error }) {
+  if (!item) return null;
+  const val = item.income > 0 ? item.income : item.expenses || 0;
+  const isIncome = item.income > 0;
+
+  return (
+    <div className="modal-overlay" onClick={() => !busy && onCancel()}>
+      <div className="modal-dialog save-confirm-dialog" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-top">
+          <div className="modal-icon-wrap" style={{ background: "#fff1f2", borderColor: "#fecdd3", color: "#e11d48" }}>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="3 6 5 6 21 6" />
+              <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+              <path d="M10 11v6" />
+              <path d="M14 11v6" />
+              <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+            </svg>
+          </div>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <h3 className="modal-heading">Delete Monthly Entry?</h3>
+            <p className="modal-subheading">
+              {monthName} {year}{item.row ? ` • Sheet Row #${item.row}` : ""}
+            </p>
+          </div>
+          <button type="button" className="modal-close-x" onClick={onCancel} disabled={busy} title="Close">
+            ✕
+          </button>
+        </div>
+
+        <div className="modal-body-content">
+          <div className="modal-meta-grid">
+            <div className="modal-meta-cell">
+              <span className="mm-label">MONTH</span>
+              <span className="mm-value mono">{monthName} {year}</span>
+            </div>
+            <div className="modal-meta-cell">
+              <span className="mm-label">PARTICULARS</span>
+              <span className="mm-value">{item.particulars}</span>
+            </div>
+            <div className="modal-meta-cell">
+              <span className="mm-label">{isIncome ? "INCOME" : "EXPENSES"}</span>
+              <span className={`mm-value mono ${isIncome ? "text-emerald" : "text-rose"}`}>{inr(val)}</span>
+            </div>
+            <div className="modal-meta-cell">
+              <span className="mm-label">SHEET ROW</span>
+              <span className="mm-value mono">{item.row ? `#${item.row}` : "—"}</span>
+            </div>
+          </div>
+
+          <div className="modal-alert-box">
+            <span className="alert-box-icon">⚠</span>
+            <span>
+              This will remove <b>{item.particulars}</b> from the <b>Monthly Accounts {year}</b> Google Sheet and recalculate the month&apos;s totals.
+            </span>
+          </div>
+
+          {error && (
+            <div className="alert-banner alert-error" style={{ marginTop: 12 }}>
+              <span className="alert-icon">⚠</span>
+              <span>{error}</span>
+            </div>
+          )}
+        </div>
+
+        <div className="modal-footer-btns">
+          <button type="button" className="btn-modal-cancel" onClick={onCancel} disabled={busy}>
+            Cancel
+          </button>
+          <button type="button" className="btn-modal-confirm-delete" onClick={onConfirm} disabled={busy}>
+            {busy ? (
+              <>
+                <span className="spinner-inline" />
+                <span>Deleting…</span>
+              </>
+            ) : (
+              <span>Delete Entry</span>
+            )}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function Monthly() {
   const [ym, setYm] = useState(currentYm);
   const [d, setD] = useState(null);
@@ -119,9 +378,16 @@ export default function Monthly() {
   const [kind, setKind] = useState("income");
   const [part, setPart] = useState("");
   const [amt, setAmt] = useState("");
+  const [docHp, setDocHp] = useState("");
+  const [docDate, setDocDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [busy, setBusy] = useState(false);
   const [formMsg, setFormMsg] = useState({ t: "", ok: false });
   const [confirmAddOpen, setConfirmAddOpen] = useState(false);
+  const [editItem, setEditItem] = useState(null);
+  const [deleteItem, setDeleteItem] = useState(null);
+  const [rowBusy, setRowBusy] = useState(false);
+  const [rowModalErr, setRowModalErr] = useState("");
+  const [tableMsg, setTableMsg] = useState({ t: "", ok: false });
 
   const prevMonth = () => {
     const [y, m] = ym.split("-").map(Number);
@@ -189,6 +455,8 @@ export default function Monthly() {
   if (vlInterest > 0) otherParts.push(`VL ${inr(vlInterest)}`);
   if ((s.miscIncome || 0) > 0) otherParts.push(`Other ${inr(s.miscIncome)}`);
 
+  const isDocEntry = kind === "income" && /\b(DOCUMENT|HP\s*DOC|DOC\s*CHARGES?)\b/i.test(part.trim());
+
   const addEntry = (e) => {
     e.preventDefault();
     if (!part.trim() || !(Number(amt) > 0)) {
@@ -202,16 +470,24 @@ export default function Monthly() {
     setBusy(true);
     setFormMsg({ t: "", ok: false });
     try {
-      const res = await addMonthlyEntry({
+      const payload = {
         ym,
         particulars: part.trim().toUpperCase(),
         [kind]: Number(amt),
-      });
+      };
+      if (isDocEntry) {
+        if (docHp.trim()) payload.docHp = docHp.trim().toUpperCase();
+        if (docDate) payload.docDate = docDate;
+      }
+      const res = await addMonthlyEntry(payload);
       setConfirmAddOpen(false);
       setPart("");
       setAmt("");
+      setDocHp("");
+      const docNote = res.docFeeRow ? ` & Document Fees (row ${res.docFeeRow})` : "";
+      const warnNote = res.docFeeWarning ? ` (Doc Fees note: ${res.docFeeWarning})` : "";
       setFormMsg({
-        t: `${res.action === "added" ? "Added" : "Updated"} entry in ${res.month} ${res.year} (row ${res.row})!`,
+        t: `${res.action === "added" ? "Added" : "Updated"} entry in ${res.month} ${res.year} (row ${res.row})${docNote}!${warnNote}`,
         ok: true,
       });
       await loadMonth(ym);
@@ -222,10 +498,69 @@ export default function Monthly() {
     setBusy(false);
   };
 
+  const handleSaveEdit = async (payload) => {
+    setRowBusy(true);
+    setRowModalErr("");
+    try {
+      const res = await updateMonthlyEntry({ ym, ...payload });
+      setEditItem(null);
+      setTableMsg({
+        t: `Updated "${res.particulars}" in ${res.month} ${res.year} (row ${res.row})!`,
+        ok: true,
+      });
+      await loadMonth(ym);
+    } catch (er) {
+      setRowModalErr(er.message || "Could not update entry");
+    }
+    setRowBusy(false);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteItem) return;
+    setRowBusy(true);
+    setRowModalErr("");
+    try {
+      const res = await deleteMonthlyEntry({
+        ym,
+        row: deleteItem.row || null,
+        particulars: deleteItem.particulars,
+      });
+      setDeleteItem(null);
+      setTableMsg({
+        t: `Deleted "${res.particulars}" from ${res.month} ${res.year} (row ${res.row})!`,
+        ok: true,
+      });
+      await loadMonth(ym);
+    } catch (er) {
+      setRowModalErr(er.message || "Could not delete entry");
+    }
+    setRowBusy(false);
+  };
+
   const shortcuts = kind === "income" ? INCOME_SHORTCUTS : EXPENSE_SHORTCUTS;
 
   return (
     <div className="page-wrapper">
+      <EditMonthlyModal
+        item={editItem}
+        monthName={monthName}
+        year={year}
+        onSave={handleSaveEdit}
+        onCancel={() => !rowBusy && setEditItem(null)}
+        busy={rowBusy}
+        error={rowModalErr}
+      />
+
+      <DeleteMonthlyConfirmModal
+        item={deleteItem}
+        monthName={monthName}
+        year={year}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => !rowBusy && setDeleteItem(null)}
+        busy={rowBusy}
+        error={rowModalErr}
+      />
+
       <AddMonthlyConfirmModal
         open={confirmAddOpen}
         data={{
@@ -421,6 +756,13 @@ export default function Monthly() {
             </button>
           </div>
 
+          {tableMsg.t && (
+            <div className={`alert-banner ${tableMsg.ok ? "alert-success" : "alert-error"}`} style={{ marginBottom: 14 }}>
+              <span className="alert-icon">{tableMsg.ok ? "✓" : "⚠"}</span>
+              <span>{tableMsg.t}</span>
+            </div>
+          )}
+
           <div className="modern-table-wrapper">
             <table className="modern-table">
               <thead>
@@ -429,6 +771,7 @@ export default function Monthly() {
                   <th>Particulars / விபரம்</th>
                   <th style={{ textAlign: "right" }}>Income (வரவு)</th>
                   <th style={{ textAlign: "right" }}>Expenses (செலவு)</th>
+                  <th style={{ width: 110, textAlign: "center" }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -442,6 +785,43 @@ export default function Monthly() {
                     <td style={{ textAlign: "right" }} className="mono font-semibold text-rose">
                       {item.expenses ? inr(item.expenses) : "—"}
                     </td>
+                    <td style={{ textAlign: "center" }}>
+                      <div style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+                        <button
+                          type="button"
+                          className="btn-edit-receipt"
+                          title={`Edit ${item.particulars}`}
+                          onClick={() => {
+                            setRowModalErr("");
+                            setTableMsg({ t: "", ok: false });
+                            setEditItem(item);
+                          }}
+                        >
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                            <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+                          </svg>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-delete-receipt"
+                          title={`Delete ${item.particulars}`}
+                          disabled={!item.row}
+                          onClick={() => {
+                            setRowModalErr("");
+                            setTableMsg({ t: "", ok: false });
+                            setDeleteItem(item);
+                          }}
+                        >
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                            <polyline points="3 6 5 6 21 6" />
+                            <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                            <path d="M10 11v6" />
+                            <path d="M14 11v6" />
+                          </svg>
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 ))}
 
@@ -454,11 +834,12 @@ export default function Monthly() {
                   <td style={{ textAlign: "right" }} className="mono font-bold text-rose">
                     {inr(expenses)}
                   </td>
+                  <td></td>
                 </tr>
                 <tr className="totals-footer-row">
                   <td></td>
                   <td><b>PROFIT (Total Income − Expenses)</b></td>
-                  <td colSpan={2} style={{ textAlign: "right", fontSize: "16px" }} className={`mono font-extrabold ${profit >= 0 ? "text-emerald" : "text-rose"}`}>
+                  <td colSpan={3} style={{ textAlign: "right", fontSize: "16px" }} className={`mono font-extrabold ${profit >= 0 ? "text-emerald" : "text-rose"}`}>
                     {inr(profit)}
                   </td>
                 </tr>
@@ -466,7 +847,7 @@ export default function Monthly() {
                   <tr className="data-row">
                     <td></td>
                     <td className="font-semibold">COVER KAASU MANICKAM</td>
-                    <td colSpan={2} style={{ textAlign: "right" }} className="mono font-semibold text-rose">
+                    <td colSpan={3} style={{ textAlign: "right" }} className="mono font-semibold text-rose">
                       − {inr(s.coverKaasu)}
                     </td>
                   </tr>
@@ -475,7 +856,7 @@ export default function Monthly() {
                   <tr className="totals-footer-row">
                     <td></td>
                     <td><b>FINAL PROFIT</b></td>
-                    <td colSpan={2} style={{ textAlign: "right", fontSize: "16px" }} className="mono font-extrabold text-amber">
+                    <td colSpan={3} style={{ textAlign: "right", fontSize: "16px" }} className="mono font-extrabold text-amber">
                       {inr(s.finalProfit)}
                     </td>
                   </tr>
@@ -643,6 +1024,33 @@ export default function Monthly() {
                 </button>
               ))}
             </div>
+            {isDocEntry && (
+              <div className="manual-form-grid" style={{ marginTop: 12 }}>
+                <div>
+                  <label className="field-lbl">
+                    <span className="field-en">HP No (for Document Fees Sheet, optional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={docHp}
+                    onChange={(e) => setDocHp(e.target.value)}
+                    placeholder="e.g. 592 or -"
+                    className="input-primary"
+                  />
+                </div>
+                <div>
+                  <label className="field-lbl">
+                    <span className="field-en">Document Date (optional)</span>
+                  </label>
+                  <input
+                    type="date"
+                    value={docDate}
+                    onChange={(e) => setDocDate(e.target.value)}
+                    className="input-primary"
+                  />
+                </div>
+              </div>
+            )}
           </div>
         </div>
 

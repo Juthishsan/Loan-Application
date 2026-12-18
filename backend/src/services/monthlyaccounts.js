@@ -59,6 +59,7 @@ export function parseMonthlyAccountsYear(g) {
       if (!part) continue;
 
       items.push({
+        row: k + 1,
         particulars: part,
         income: inc,
         expenses: exp,
@@ -142,11 +143,17 @@ export function parseMonthlyAccountsYear(g) {
   return blocks;
 }
 
-/**
- * Plan Google Sheets batchUpdate requests to add/update an income or expense line
- * in a month block of the MONTHLY ACCOUNTS workbook.
- */
-export function planMonthlyAccountEntry(sheetId, g, f, monthIdx, entry) {
+function clearCellReq(sheetId, rowIdx, col) {
+  return {
+    updateCells: {
+      start: { sheetId, rowIndex: rowIdx, columnIndex: col },
+      rows: [{ values: [{}] }],
+      fields: "userEnteredValue",
+    },
+  };
+}
+
+function findMonthBlock(g, monthIdx) {
   let targetHeader = -1;
   let minusRow = -1;
   let totalRow = -1;
@@ -170,15 +177,52 @@ export function planMonthlyAccountEntry(sheetId, g, f, monthIdx, entry) {
     break;
   }
 
-  if (targetHeader < 0) {
+  if (targetHeader < 0) return null;
+  const subRow = minusRow > targetHeader + 1 ? minusRow - 1 : totalRow > targetHeader + 1 ? totalRow - 1 : -1;
+  if (subRow <= targetHeader) return null;
+
+  return { targetHeader, firstDataRow: targetHeader + 1, subRow, minusRow, totalRow };
+}
+
+function subtotalFormulaReqs(sheetId, firstDataRow, newSubRow, newMinusRow) {
+  const start1 = firstDataRow + 1;
+  const end1 = newSubRow; // 1-based row right above newSubRow
+  const reqs = [
+    cellReq(sheetId, newSubRow, 2, { type: "formula", value: `=SUM(C${start1}:C${end1})` }),
+    cellReq(sheetId, newSubRow, 3, { type: "formula", value: `=SUM(D${start1}:D${end1})` }),
+  ];
+  if (newMinusRow >= 0) {
+    reqs.push(cellReq(sheetId, newMinusRow, 2, { type: "formula", value: `=D${newSubRow + 1}` }));
+  }
+  return reqs;
+}
+
+function locateBlockRow(g, block, row, matchParticulars) {
+  const wantNorm = norm(matchParticulars);
+  if (row) {
+    const k = Number(row) - 1;
+    if (k >= block.firstDataRow && k < block.subRow) {
+      if (!wantNorm || norm(T(g, k, 1)) === wantNorm) return k;
+    }
+  }
+  if (wantNorm) {
+    for (let k = block.firstDataRow; k < block.subRow; k++) {
+      if (norm(T(g, k, 1)) === wantNorm) return k;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Plan Google Sheets batchUpdate requests to add/update an income or expense line
+ * in a month block of the MONTHLY ACCOUNTS workbook.
+ */
+export function planMonthlyAccountEntry(sheetId, g, f, monthIdx, entry) {
+  const block = findMonthBlock(g, monthIdx);
+  if (!block) {
     throw E(404, `No "${MONTHS[monthIdx]}" block found in this year's tab of Monthly Accounts.`);
   }
-
-  // Subtotal row is right above (-), or right above TOTAL if (-) is missing
-  const subRow = minusRow > targetHeader + 1 ? minusRow - 1 : totalRow > targetHeader + 1 ? totalRow - 1 : -1;
-  if (subRow <= targetHeader) {
-    throw E(422, `Could not locate subtotal row in ${MONTHS[monthIdx]} block.`);
-  }
+  const { targetHeader, firstDataRow, subRow, minusRow } = block;
 
   const particulars = String(entry.particulars || "").trim().toUpperCase();
   const income = Number(entry.income) || 0;
@@ -190,7 +234,7 @@ export function planMonthlyAccountEntry(sheetId, g, f, monthIdx, entry) {
   let matchRow = -1;
   let blankRow = -1;
 
-  for (let k = targetHeader + 1; k < subRow; k++) {
+  for (let k = firstDataRow; k < subRow; k++) {
     const p = T(g, k, 1);
     const inc = T(g, k, 2);
     const exp = T(g, k, 3);
@@ -205,7 +249,6 @@ export function planMonthlyAccountEntry(sheetId, g, f, monthIdx, entry) {
   }
 
   const reqs = [];
-  const firstDataRow = targetHeader + 1;
 
   if (matchRow >= 0) {
     const curVal = num(T(g, matchRow, targetCol));
@@ -232,18 +275,88 @@ export function planMonthlyAccountEntry(sheetId, g, f, monthIdx, entry) {
 
   reqs.push(cellReq(sheetId, writeRow, 1, { type: "str", value: particulars }));
   reqs.push(cellReq(sheetId, writeRow, targetCol, { type: "num", value: amount }));
-
-  // Keep subtotal SUM formulas covering all data rows (firstDataRow .. subRow + shift - 1)
-  const newSubRow = subRow + shift;
-  const start1 = firstDataRow + 1;
-  const end1 = newSubRow; // 1-based row right above newSubRow
-  reqs.push(cellReq(sheetId, newSubRow, 2, { type: "formula", value: `=SUM(C${start1}:C${end1})` }));
-  reqs.push(cellReq(sheetId, newSubRow, 3, { type: "formula", value: `=SUM(D${start1}:D${end1})` }));
-  if (minusRow >= 0) {
-    reqs.push(cellReq(sheetId, minusRow + shift, 2, { type: "formula", value: `=D${newSubRow + 1}` }));
-  }
+  reqs.push(
+    ...subtotalFormulaReqs(
+      sheetId,
+      firstDataRow,
+      subRow + shift,
+      minusRow >= 0 ? minusRow + shift : -1
+    )
+  );
 
   return { requests: reqs, row: writeRow + 1, action: "added" };
+}
+
+/**
+ * Edit an existing Monthly Accounts row (replacing particulars, income, and expenses directly).
+ * If the row is not yet in the sheet (e.g. live-synced item), adds it via planMonthlyAccountEntry.
+ */
+export function planMonthlyAccountUpdate(sheetId, g, f, monthIdx, { row, oldParticulars, particulars, income = 0, expenses = 0 }) {
+  const block = findMonthBlock(g, monthIdx);
+  if (!block) {
+    throw E(404, `No "${MONTHS[monthIdx]}" block found in this year's tab of Monthly Accounts.`);
+  }
+  const cleanPart = String(particulars || "").trim().toUpperCase();
+  if (!cleanPart) throw E(400, "Particulars cannot be empty");
+
+  const inc = round(Math.max(0, Number(income) || 0));
+  const exp = round(Math.max(0, Number(expenses) || 0));
+  const k = locateBlockRow(g, block, row, oldParticulars || cleanPart);
+
+  if (k < 0) {
+    if (inc === 0 && exp === 0) {
+      throw E(404, "Entry not found in this month's Monthly Accounts sheet.");
+    }
+    return planMonthlyAccountEntry(sheetId, g, f, monthIdx, { particulars: cleanPart, income: inc, expenses: exp });
+  }
+
+  const reqs = [
+    cellReq(sheetId, k, 1, { type: "str", value: cleanPart }),
+    inc > 0 ? cellReq(sheetId, k, 2, { type: "num", value: inc }) : clearCellReq(sheetId, k, 2),
+    exp > 0 ? cellReq(sheetId, k, 3, { type: "num", value: exp }) : clearCellReq(sheetId, k, 3),
+    ...subtotalFormulaReqs(sheetId, block.firstDataRow, block.subRow, block.minusRow),
+  ];
+
+  return { requests: reqs, row: k + 1, action: "updated", particulars: cleanPart };
+}
+
+/**
+ * Delete a Monthly Accounts row from the month block and keep subtotal formulas intact.
+ */
+export function planMonthlyAccountDelete(sheetId, g, monthIdx, { row, particulars }) {
+  const block = findMonthBlock(g, monthIdx);
+  if (!block) {
+    throw E(404, `No "${MONTHS[monthIdx]}" block found in this year's tab of Monthly Accounts.`);
+  }
+  const k = locateBlockRow(g, block, row, particulars);
+  if (k < 0) {
+    throw E(404, "Entry not found in this month's Monthly Accounts sheet.");
+  }
+
+  const removedParticulars = T(g, k, 1) || String(particulars || "").trim().toUpperCase();
+  const dataRowCount = block.subRow - block.firstDataRow;
+  const reqs = [];
+
+  if (dataRowCount > 1) {
+    reqs.push({
+      deleteDimension: {
+        range: { sheetId, dimension: "ROWS", startIndex: k, endIndex: k + 1 },
+      },
+    });
+    reqs.push(
+      ...subtotalFormulaReqs(
+        sheetId,
+        block.firstDataRow,
+        block.subRow - 1,
+        block.minusRow >= 0 ? block.minusRow - 1 : -1
+      )
+    );
+  } else {
+    reqs.push(clearCellReq(sheetId, k, 1), clearCellReq(sheetId, k, 2), clearCellReq(sheetId, k, 3));
+    reqs.push(...subtotalFormulaReqs(sheetId, block.firstDataRow, block.subRow, block.minusRow));
+  }
+
+  return { requests: reqs, row: k + 1, particulars: removedParticulars };
 }
 
 /**

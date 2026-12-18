@@ -26,6 +26,8 @@ services:
         sync: false
       - key: MONTHLY_ACCOUNTS_SHEET_ID
         sync: false
+      - key: DOCFEE_SHEET_ID
+        sync: false
       - key: LATEFEE_SHEET_ID
         sync: false
       - key: DL_SHEET_ID
