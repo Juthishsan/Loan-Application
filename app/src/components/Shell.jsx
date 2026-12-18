@@ -156,6 +156,15 @@ export default function Shell() {
   });
 
   useEffect(() => {
+    const handlePopState = () => {
+      const hit = TABS.find((t) => window.location.pathname.startsWith(t.path));
+      if (hit) setTab(hit.id);
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
+
+  useEffect(() => {
     onUnauthorized((reason) => {
       setAuthState((s) => ({
         ...s,
@@ -200,7 +209,7 @@ export default function Shell() {
     setTab(id);
     const target = TABS.find((t) => t.id === id);
     if (target && window.location.pathname !== target.path) {
-      window.history.replaceState(null, "", target.path);
+      window.history.pushState(null, "", target.path);
     }
   };
 

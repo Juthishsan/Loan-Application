@@ -2336,6 +2336,14 @@ body {
     border-color: #000000 !important;
   }
 
+  .toast-wrapper, .modal-overlay {
+    display: none !important;
+  }
+
+  .modern-table-wrapper {
+    overflow: visible !important;
+  }
+
   .receipt-table-head, .receipt-total-row {
     background: #000000 !important;
     color: #ffffff !important;

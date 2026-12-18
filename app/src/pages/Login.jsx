@@ -213,7 +213,7 @@ export default function Login({ configured, initialMessage, onSuccess }) {
     try {
       const res = await loginUser({ loginId: loginId.trim(), password, rememberMe });
       setAuthToken(res.token, rememberMe);
-      showPopup("success", "Login Successful!", `Welcome back, ${res.user.name || res.user.loginId}. Loading dashboard…`);
+      showPopup("success", "Login Successful!", `Welcome back, ${res?.user?.name || res?.user?.loginId || "Admin"}. Loading dashboard…`);
       setTimeout(() => {
         onSuccess(res.user);
       }, 650);
@@ -532,7 +532,6 @@ export default function Login({ configured, initialMessage, onSuccess }) {
                       <input
                         id="fp-code"
                         type="text"
-                        inputMode="numeric"
                         maxLength={32}
                         value={resetCode}
                         onChange={(e) => onChangeValidated("resetCode", setResetCode, e.target.value)}

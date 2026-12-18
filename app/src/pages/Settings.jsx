@@ -151,6 +151,7 @@ export default function Settings() {
     } catch (er) {
       setPreview(null);
       setZipBase64("");
+      if (fileRef.current) fileRef.current.value = "";
       setMsg({ t: er.message || "Could not read backup ZIP", ok: false });
     }
   };
@@ -208,10 +209,10 @@ export default function Settings() {
     if (logFilter === "AUTH" && !["LOGIN", "LOGIN_FAILED", "LOGOUT", "PASSWORD_RESET", "SESSION_REVOKED", "REVOKE_OTHER_SESSIONS"].includes(l.action)) {
       return false;
     }
-    if (logFilter === "TX" && !l.action.startsWith("HP_") && !l.action.startsWith("DL_") && !l.action.startsWith("DAILY_")) {
+    if (logFilter === "TX" && !String(l.action || "").startsWith("HP_") && !String(l.action || "").startsWith("DL_") && !String(l.action || "").startsWith("DAILY_") && !String(l.action || "").startsWith("MONTHLY_")) {
       return false;
     }
-    if (logFilter === "BACKUP" && !l.action.startsWith("BACKUP_")) {
+    if (logFilter === "BACKUP" && !String(l.action || "").startsWith("BACKUP_")) {
       return false;
     }
     if (logSearch.trim()) {
@@ -409,7 +410,7 @@ export default function Settings() {
                     />
                     <div className="backup-wb-meta">
                       <span className="backup-wb-name">{w.name}</span>
-                      <span className="backup-wb-sub">{w.category.replace(/_/g, " ")} · {w.tabCount} tab(s)</span>
+                      <span className="backup-wb-sub">{String(w.category || "Workbook").replace(/_/g, " ")} · {w.tabCount} tab(s)</span>
                     </div>
                   </label>
                 );

@@ -164,7 +164,7 @@ export function planDocFeeEntry(sheetId, g, monthIdx, { dateIso, hp = "-", rhp =
   }
 
   if (c.sno >= 0 && (inserted || !T(g, row, c.sno))) {
-    reqs.push(cellReq(sheetId, row, c.sno, { type: "num", value: b.rows.length + 1 }));
+    reqs.push(cellReq(sheetId, row, c.sno, { type: "num", value: (b.maxSno || b.rows.length) + 1 }));
   }
   reqs.push(cellReq(sheetId, row, c.date, { type: "str", value: shortDate(dateIso) }));
   if (c.hp >= 0) {

@@ -379,7 +379,10 @@ export default function Monthly() {
   const [part, setPart] = useState("");
   const [amt, setAmt] = useState("");
   const [docHp, setDocHp] = useState("");
-  const [docDate, setDocDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [docDate, setDocDate] = useState(() => {
+    const dt = new Date();
+    return new Date(dt.getTime() - dt.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  });
   const [busy, setBusy] = useState(false);
   const [formMsg, setFormMsg] = useState({ t: "", ok: false });
   const [confirmAddOpen, setConfirmAddOpen] = useState(false);
@@ -390,13 +393,15 @@ export default function Monthly() {
   const [tableMsg, setTableMsg] = useState({ t: "", ok: false });
 
   const prevMonth = () => {
-    const [y, m] = ym.split("-").map(Number);
+    const base = /^\d{4}-\d{2}$/.test(ym) ? ym : currentYm();
+    const [y, m] = base.split("-").map(Number);
     const dt = new Date(Date.UTC(y, m - 2, 1));
     setYm(dt.toISOString().slice(0, 7));
   };
 
   const nextMonth = () => {
-    const [y, m] = ym.split("-").map(Number);
+    const base = /^\d{4}-\d{2}$/.test(ym) ? ym : currentYm();
+    const [y, m] = base.split("-").map(Number);
     const dt = new Date(Date.UTC(y, m, 1));
     setYm(dt.toISOString().slice(0, 7));
   };
@@ -413,6 +418,7 @@ export default function Monthly() {
   };
 
   useEffect(() => {
+    if (!/^\d{4}-\d{2}$/.test(ym)) return;
     let cancelled = false;
     setErr("");
     setFormMsg({ t: "", ok: false });
@@ -669,7 +675,7 @@ export default function Monthly() {
       )}
 
       {/* 6 Header KPI Cards */}
-      {!loading && d && (
+      {!loading && d && d.summary && (
         <div className="monthly-kpi-grid">
           <div className="kpi-metric-card border-blue">
             <div className="metric-header">
@@ -776,7 +782,7 @@ export default function Monthly() {
               </thead>
               <tbody>
                 {s.items.map((item, idx) => (
-                  <tr key={idx} className="data-row">
+                  <tr key={item.row || `${item.particulars}-${idx}`} className="data-row">
                     <td><span className="sno-tag">#{idx + 1}</span></td>
                     <td className="font-semibold">{item.particulars}</td>
                     <td style={{ textAlign: "right" }} className="mono font-semibold text-emerald">

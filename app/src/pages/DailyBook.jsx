@@ -37,8 +37,8 @@ const DEFAULT_SUGGESTIONS = {
 };
 
 const dmy = (iso) => {
-  if (!iso) return "—";
-  const [y, m, d] = iso.split("-");
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(String(iso))) return "—";
+  const [y, m, d] = String(iso).split("-");
   return `${d}.${m}.${y.slice(2)}`;
 };
 
@@ -146,6 +146,7 @@ export default function Daily() {
   };
 
   useEffect(() => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
     let cancelled = false;
     setMsg({ t: "", ok: false });
     setFormMsg({ t: "", ok: false });
@@ -387,11 +388,11 @@ export default function Daily() {
                 </tr>
 
                 {/* Rows */}
-                {d.rows.map((r) => (
+                {(d.rows || []).map((r) => (
                   <tr key={r.row} className="data-row">
                     <td><span className="sno-tag">#{r.sno || r.row}</span></td>
                     <td className="particulars-cell">
-                      {r.particulars.startsWith("HP-") ? (
+                      {String(r.particulars || "").startsWith("HP-") ? (
                         <span className="hp-trans-tag">{r.particulars}</span>
                       ) : (
                         <span>{r.particulars}</span>
@@ -413,10 +414,10 @@ export default function Daily() {
                     <b>TOTAL (மொத்தம்)</b>
                   </td>
                   <td style={{ textAlign: "right" }} className="mono font-bold text-emerald">
-                    {inr(d.totals.received)}
+                    {inr(d.totals?.received)}
                   </td>
                   <td style={{ textAlign: "right" }} className="mono font-bold text-rose">
-                    {inr(d.totals.paid)}
+                    {inr(d.totals?.paid)}
                   </td>
                 </tr>
               </tbody>

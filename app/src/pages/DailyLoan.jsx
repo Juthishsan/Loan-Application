@@ -343,7 +343,7 @@ function EditDlModal({ target, dlNo, onConfirm, onCancel, busy }) {
       amount: target.amount ? String(target.amount) : "",
       closedDate: target.isOpen ? "" : dmyToIso(target.closedDate),
       interest: !target.isOpen && target.interest ? String(target.interest) : "",
-      mode: "Cash",
+      mode: target.mode || "Cash",
     });
     setErr("");
   }, [target]);
@@ -1189,8 +1189,8 @@ export default function DailyLoan() {
                   <div className="cust-main-info">
                     <div className="cust-name-row">
                       <span className="cust-name">{c.name}</span>
-                      <span className={`cust-status-badge ${c.openLoans.length > 0 ? "active" : "closed"}`}>
-                        {c.openLoans.length > 0
+                      <span className={`cust-status-badge ${(c.openLoans?.length || 0) > 0 ? "active" : "closed"}`}>
+                        {(c.openLoans?.length || 0) > 0
                           ? `${c.openLoans.length} OPEN ${c.openLoans.length === 1 ? "LOAN" : "LOANS"}`
                           : "ALL CLOSED"}
                       </span>
@@ -1226,13 +1226,13 @@ export default function DailyLoan() {
                     <span className="kpi-lbl">ACTIVE PRINCIPAL</span>
                     <span className="kpi-val mono alert-val">{inr(c.activeBalance)}</span>
                     <span className="kpi-sub">
-                      {c.openLoans.length} open {c.openLoans.length === 1 ? "entry" : "entries"}
+                      {c.openLoans?.length || 0} open {(c.openLoans?.length || 0) === 1 ? "entry" : "entries"}
                     </span>
                   </div>
                   <div className="kpi-card">
                     <span className="kpi-lbl">NEXT ROW / S.NO</span>
-                    <span className="kpi-val mono">#{c.next.sno}</span>
-                    <span className="kpi-sub">Sheet row {c.next.row}</span>
+                    <span className="kpi-val mono">#{c.next?.sno ?? "—"}</span>
+                    <span className="kpi-sub">Sheet row {c.next?.row ?? "—"}</span>
                   </div>
                   <div className="kpi-card">
                     <span className="kpi-lbl">REF / BASE AMT</span>
@@ -1244,7 +1244,7 @@ export default function DailyLoan() {
                     <span className="kpi-val mono text-emerald">
                       {c.lastInterest ? inr(c.lastInterest) : "—"}
                     </span>
-                    <span className="kpi-sub">{c.entries.length} total records</span>
+                    <span className="kpi-sub">{c.entries?.length || 0} total records</span>
                   </div>
                 </div>
 
@@ -1277,14 +1277,14 @@ export default function DailyLoan() {
                 </div>
 
                 {/* DL Transaction History Table */}
-                {c.entries.length > 0 && (
+                {(c.entries?.length || 0) > 0 && (
                   <div className="cust-history-box">
                     <button
                       type="button"
                       className="history-toggle-btn"
                       onClick={() => setShowHistory(!showHistory)}
                     >
-                      <span>DL Transaction History ({c.entries.length} entries)</span>
+                      <span>DL Transaction History ({c.entries?.length || 0} entries)</span>
                       <span>{showHistory ? "▲ Hide" : "▼ Show"}</span>
                     </button>
 
@@ -1306,7 +1306,7 @@ export default function DailyLoan() {
                             </thead>
                             <tbody>
                               {visibleEntries.map((row, i, arr) => {
-                                const isLatest = row.row === c.entries[c.entries.length - 1].row;
+                                const isLatest = row.row === c.entries?.[c.entries.length - 1]?.row;
                                 const isSelected = closeEnabled && selectedRow === row.row;
                                 return (
                                   <tr
@@ -1363,7 +1363,7 @@ export default function DailyLoan() {
                           </table>
                         </div>
 
-                        {c.entries.length > 6 && (
+                        {(c.entries?.length || 0) > 6 && (
                           <button
                             type="button"
                             className="btn-show-all-rows"
@@ -1371,7 +1371,7 @@ export default function DailyLoan() {
                           >
                             {showAllRows
                               ? "Show latest 6 rows only"
-                              : `Show all ${c.entries.length} transactions`}
+                              : `Show all ${c.entries?.length || 0} transactions`}
                           </button>
                         )}
                       </>
@@ -1545,7 +1545,7 @@ export default function DailyLoan() {
                 <Field
                   en="Return / New Loan Amount"
                   ta="வழங்கும் கடன் தொகை"
-                  badge={c ? `Next Row #${c.next.sno}` : undefined}
+                  badge={c?.next ? `Next Row #${c.next.sno}` : undefined}
                   wide
                 >
                   <div className="currency-input-wrap">
@@ -1596,7 +1596,7 @@ export default function DailyLoan() {
 
                 {c && retAmt > 0 && (
                   <div className="dl-issue-preview-strip">
-                    <span>✨ Will add new row <b>S.No #{c.next.sno}</b> on <b>{dmy(date)}</b> for <b>{inr(retAmt)}</b> (row {c.next.row})</span>
+                    <span>✨ Will add new row <b>S.No #{c.next?.sno ?? "—"}</b> on <b>{dmy(date)}</b> for <b>{inr(retAmt)}</b> (row {c.next?.row ?? "—"})</span>
                   </div>
                 )}
               </div>

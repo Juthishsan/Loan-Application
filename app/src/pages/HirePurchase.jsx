@@ -20,7 +20,11 @@ const words = (n) => {
 const num = (v) => parseFloat(v) || 0;
 const inr = (v) => "₹ " + num(v).toLocaleString("en-IN");
 const today = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
-const dmy = (iso) => { if (!iso) return "—"; const [y, m, d] = iso.split("-"); return `${d}.${m}.${y.slice(2)}`; };
+const dmy = (iso) => {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(String(iso))) return "—";
+  const [y, m, d] = String(iso).split("-");
+  return `${d}.${m}.${y.slice(2)}`;
+};
 const dmyToIso = (s) => {
   const str = String(s ?? "").trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
@@ -713,8 +717,8 @@ export default function App() {
     setF((p) => ({
       ...p,
       place: d.address || "",
-      principal: String(d.scheduled.principal || ""),
-      interest: String(d.scheduled.interest || ""),
+      principal: String(d.scheduled?.principal || ""),
+      interest: String(d.scheduled?.interest || ""),
       cc: "",
     }));
     const resolvedNo = String(d.hpNo || code).replace(/\D/g, "");
@@ -1247,7 +1251,7 @@ export default function App() {
                   </div>
                   <div className="kpi-card">
                     <span className="kpi-lbl">PROGRESS</span>
-                    <span className="kpi-val mono">{c.payments.length} / {c.months}</span>
+                    <span className="kpi-val mono">{(c.payments?.length || 0)} / {c.months}</span>
                     <div className="mini-progress-track">
                       <div className="mini-progress-bar" style={{ width: `${installmentPct}%` }} />
                     </div>
@@ -1262,7 +1266,7 @@ export default function App() {
                       {c.address || "—"} {c.landmark ? `(LM: ${c.landmark})` : ""} {c.work ? `• Work: ${c.work}` : ""}
                     </span>
                   </div>
-                  {c.phones.length > 0 && (
+                  {(c.phones?.length || 0) > 0 && (
                     <div className="contact-item">
                       <span className="contact-label">📞 PHONES:</span>
                       <span className="contact-value">
@@ -1285,7 +1289,7 @@ export default function App() {
                 </div>
 
                 {/* Past Installments Collapsible */}
-                {c.payments.length > 0 && (
+                {(c.payments?.length || 0) > 0 && (
                   <div className="cust-history-box">
                     <button
                       type="button"

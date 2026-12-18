@@ -15,18 +15,21 @@ export default function LateFees() {
   const [searchQuery, setSearchQuery] = useState("");
 
   const prevMonth = () => {
-    const [y, m] = ym.split("-").map(Number);
-    const d = new Date(Date.UTC(y, m - 2, 1));
-    setYm(d.toISOString().slice(0, 7));
+    const base = /^\d{4}-\d{2}$/.test(ym) ? ym : currentYm();
+    const [y, m] = base.split("-").map(Number);
+    const dt = new Date(Date.UTC(y, m - 2, 1));
+    setYm(dt.toISOString().slice(0, 7));
   };
 
   const nextMonth = () => {
-    const [y, m] = ym.split("-").map(Number);
-    const d = new Date(Date.UTC(y, m, 1));
-    setYm(d.toISOString().slice(0, 7));
+    const base = /^\d{4}-\d{2}$/.test(ym) ? ym : currentYm();
+    const [y, m] = base.split("-").map(Number);
+    const dt = new Date(Date.UTC(y, m, 1));
+    setYm(dt.toISOString().slice(0, 7));
   };
 
   useEffect(() => {
+    if (!/^\d{4}-\d{2}$/.test(ym)) return;
     let cancelled = false;
     setErr("");
     setLoading(true);
@@ -240,7 +243,7 @@ export default function LateFees() {
                   </tr>
                 ) : (
                   filteredRows.map((r, i) => (
-                    <tr key={i} className="data-row">
+                    <tr key={`${r.hp || ""}-${r.bill || ""}-${r.date || ""}-${i}`} className="data-row">
                       <td><span className="sno-tag">#{r.sno || i + 1}</span></td>
                       <td>
                         <span className="hp-pill">HP #{r.hp}</span>
@@ -274,10 +277,10 @@ export default function LateFees() {
                     Avg: {avgDays} days
                   </td>
                   <td style={{ textAlign: "right" }} className="mono font-bold text-amber">
-                    {inr(filteredRows.reduce((s, x) => s + x.amount, 0))}
+                    {inr(filteredRows.reduce((s, x) => s + (Number(x.amount) || 0), 0))}
                   </td>
                   <td style={{ textAlign: "right", fontSize: "16px" }} className="mono font-extrabold text-amber">
-                    {inr(filteredRows.reduce((s, x) => s + x.total, 0))}
+                    {inr(filteredRows.reduce((s, x) => s + (Number(x.total) || 0), 0))}
                   </td>
                 </tr>
               </tbody>

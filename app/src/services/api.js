@@ -2,7 +2,7 @@ const DEFAULT_BASE =
   typeof window !== "undefined" && window.location?.hostname
     ? `${window.location.protocol}//${window.location.hostname}:4000`
     : "http://localhost:4000";
-const BASE = import.meta.env.VITE_API_URL || DEFAULT_BASE;
+const BASE = (import.meta.env.VITE_API_URL || DEFAULT_BASE).replace(/\/+$/, "");
 const TOKEN_KEY = "skmt-auth-token";
 
 let unauthorizedHandler = null;
@@ -46,7 +46,7 @@ async function call(path, opts = {}) {
   try {
     r = await fetch(BASE + path, { ...opts, headers });
   } catch {
-    throw new Error("Cannot reach the backend. Is the backend server (`npm run dev`) running on port 4000?");
+    throw new Error("Cannot reach the server. Please check your connection or backend service.");
   }
 
   const d = await r.json().catch(() => ({}));
@@ -62,7 +62,7 @@ async function call(path, opts = {}) {
     }
     if (r.status === 404 && !d.error) {
       throw new Error(
-        "Backend endpoint not found (404). Please restart your backend server (`npm run dev`) in your terminal to apply the new routes."
+        "Requested endpoint not found (404). Please ensure the backend server is up to date."
       );
     }
     throw new Error(d.error || `Request failed with status ${r.status}`);
@@ -131,11 +131,20 @@ export const importBackup = (zipBase64, spreadsheetIds) =>
 
 export async function downloadFullBackup() {
   const token = getAuthToken();
-  const r = await fetch(`${BASE}/api/settings/backup/export`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  });
+  let r;
+  try {
+    r = await fetch(`${BASE}/api/settings/backup/export`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+  } catch {
+    throw new Error("Cannot reach the server. Please check your connection or backend service.");
+  }
   if (!r.ok) {
     const d = await r.json().catch(() => ({}));
+    if (r.status === 401) {
+      clearAuthToken();
+      if (unauthorizedHandler) unauthorizedHandler(d.error || "Session expired. Please sign in again.");
+    }
     throw new Error(d.error || `Backup failed with status ${r.status}`);
   }
   const blob = await r.blob();

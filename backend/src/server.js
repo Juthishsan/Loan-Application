@@ -77,8 +77,9 @@ app.use(
       if (/^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$/i.test(cleanOrigin)) {
         return cb(null, true);
       }
-      return cb(new Error("CORS origin not allowed"));
+      return cb(Object.assign(new Error("CORS origin not allowed"), { status: 403 }));
     },
+    exposedHeaders: ["Content-Disposition", "X-Backup-Filename"],
   })
 );
 app.use(express.json({ limit: "50mb" }));
@@ -98,6 +99,11 @@ const fail = (res, e) => {
   const mine = typeof e.status === "number" && !e.response;   // our own errors; anything else came from Google
   console.error("ERROR:", e.message, e.errors ? JSON.stringify(e.errors) : "");
   res.status(mine ? e.status : 502).json({ error: mine ? e.message : "Google Sheets error: " + e.message });
+};
+const istTodayIso = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+const findYearTab = (tabs, year) => {
+  const y = String(year).trim();
+  return tabs.find((t) => t.title.trim() === y) || tabs.find((t) => t.title.includes(y));
 };
 const isoOrThrow = (s) => { if (!/^\d{4}-\d{2}-\d{2}$/.test(s || "")) throw E(400, "Invalid date"); return s; };
 let last = Promise.resolve(); // one write at a time
@@ -135,7 +141,7 @@ const read = (spreadsheetId, title, range, render) => retry(async () =>
 const send = (spreadsheetId, requests) => {
   tabCache.delete(spreadsheetId);                             // rows or tabs may change
   const go = () => sheets.spreadsheets.batchUpdate({ spreadsheetId, requestBody: { requests } });
-  return requests.every((q) => q.updateCells) ? retry(go) : go();   // plain cell writes are safe to repeat; inserts, deletes and copies are tried once
+  return requests.every((q) => q.updateCells || q.repeatCell) ? retry(go) : go();   // plain cell/format writes are safe to repeat; inserts, deletes and copies are tried once
 };
 
 /* ---------- HP sheets & smart search index ---------- */
@@ -184,6 +190,7 @@ async function listFiles() {
   return files;
 }
 async function listHpDirectory() {
+  if (!FOLDER && !ID) throw E(400, "SHEET_ID or DRIVE_FOLDER_ID is not set in .env");
   const rawItems = FOLDER
     ? (await listFiles()).map((f) => ({ id: f.id, title: f.name }))
     : (await tabsOf(ID)).map((t) => ({ id: ID, title: t.title }));
@@ -231,6 +238,8 @@ async function locate(input) {
     if (!hits.length) throw E(404, `No Google Sheet named like "HP-${want}" in the Drive folder (is it still an .xlsx file?)`);
     if (hits.length > 1) throw E(409, `More than one file found for HP ${want}`);
     spreadsheetId = hits[0].id;
+  } else if (!spreadsheetId) {
+    throw E(400, "SHEET_ID or DRIVE_FOLDER_ID is not set in .env");
   }
   const tabs = await tabsOf(spreadsheetId);
   const tab = FOLDER ? tabs[0] : tabs.find((t) => hpNum(t.title) === want);
@@ -244,8 +253,9 @@ async function monthTab(iso, create) {
   if (!DAILY_ID) throw E(400, "DAILY_SHEET_ID is not set in .env");
   const tabs = await tabsOf(DAILY_ID);
   const name = MONTHS[Number(iso.slice(5, 7)) - 1];
+  const monthAliases = (mName) => (mName === "FEBRUARY" ? ["FEBRUARY", "FEBUARY"] : [mName]);
   const tpl = tabs.find((t) => t.title === DAILY_TEMPLATE);
-  let tab = tabs.find((t) => t.title === name);
+  let tab = tabs.find((t) => monthAliases(name).includes(norm(t.title)));
   if (!tab && create) {                                   // first entry of a new month: copy the template tab
     if (!tpl) throw E(404, `Template tab "${DAILY_TEMPLATE}" not found in the daily accounts file`);
     const { data } = await send(DAILY_ID, [{ duplicateSheet: { sourceSheetId: tpl.sheetId, newSheetName: name, insertSheetIndex: tabs.length } }]);
@@ -262,7 +272,9 @@ async function recordDaily(iso, entry) {
   const g = await readMonth(m.tab.title);
   const ctx = { sheetId: m.tab.sheetId, rowCount: m.tab.rowCount, tplSheetId: m.tpl.sheetId };
   const getPrevBox = async () => {                        // first day of a month: B/F = last day of the previous month
-    const prev = m.tabs.find((t) => t.title === MONTHS[(Number(iso.slice(5, 7)) + 10) % 12]);
+    const prevName = MONTHS[(Number(iso.slice(5, 7)) + 10) % 12];
+    const prevAliases = prevName === "FEBRUARY" ? ["FEBRUARY", "FEBUARY"] : [prevName];
+    const prev = m.tabs.find((t) => prevAliases.includes(norm(t.title)));
     return prev ? lastBoxRef(await readMonth(prev.title), prev.title, false) : null;
   };
   const plan = await planEntry(ctx, g, iso, entry, getPrevBox);
@@ -294,7 +306,7 @@ async function syncMonthlyAccount(iso, { particulars, incomeDelta = 0, expensesD
   const year = iso.slice(0, 4);
   const monthIdx = Number(iso.slice(5, 7)) - 1;
   const tabs = await tabsOf(MONTHLY_ACCOUNTS_ID);
-  const tab = tabs.find((t) => t.title.trim() === year || t.title.includes(year));
+  const tab = findYearTab(tabs, year);
   if (!tab) return false;
   const [g, f] = await Promise.all([
     read(MONTHLY_ACCOUNTS_ID, tab.title, "A1:E600"),
@@ -316,7 +328,7 @@ async function recordDocFee(iso, { hp = "-", rhp = "-", amount }) {
   const year = iso.slice(0, 4);
   const monthIdx = Number(iso.slice(5, 7)) - 1;
   const tabs = await tabsOf(DOCFEE_ID);
-  const tab = tabs.find((t) => t.title.trim() === year || t.title.includes(year));
+  const tab = findYearTab(tabs, year);
   if (!tab) return false;
   const g = await read(DOCFEE_ID, tab.title, "A1:F600");
   const plan = planDocFeeEntry(tab.sheetId, g, monthIdx, {
@@ -404,10 +416,10 @@ app.post("/api/payments", async (req, res) => {
 
       // 2) daily accounts, 3) asal & vatti sheet, 4) late fees sheet. A failure here does not undo step 1; it is reported as a warning.
       const warnings = [];
+      const hpCode = hpNum(c.hpNo) || hpNum(b.hpNo);
       if (DAILY_ID) {
         try {
           const nm = String(c.name || "").replace(/\s+/g, "").toUpperCase();
-          const hpCode = hpNum(c.hpNo) || hpNum(b.hpNo);
           const part = `HP-${hpCode} ${nm} (${c.next.sno} DUE) R.${p.receiptNo}${p.mode === "Cash" ? "" : " (A/C)"}`;
           await recordDaily(p.date, { kind: "hp", particulars: part, received: total, paid: 0 });
         } catch (e) { console.error("daily:", e.message); warnings.push("Daily accounts: " + e.message); }
@@ -819,7 +831,7 @@ app.get("/api/monthly/:ym", async (req, res) => {
     const monthName = MONTHS[monthIdx];
 
     const tabs = await tabsOf(MONTHLY_ACCOUNTS_ID);
-    const tab = tabs.find((t) => t.title.trim() === year || t.title.includes(year));
+    const tab = findYearTab(tabs, year);
     if (!tab) {
       throw E(404, `No tab named "${year}" in the Monthly Accounts workbook.`);
     }
@@ -858,7 +870,7 @@ app.get("/api/monthly/:ym", async (req, res) => {
     if (LATEFEE_ID) {
       try {
         const lfTabs = await tabsOf(LATEFEE_ID);
-        const lfTab = lfTabs.find((t) => t.title.trim() === year || t.title.includes(year));
+        const lfTab = findYearTab(lfTabs, year);
         if (lfTab) {
           const lg = await read(LATEFEE_ID, lfTab.title, "A1:H600");
           const lb = parseLate(lg, monthIdx, false);
@@ -871,7 +883,7 @@ app.get("/api/monthly/:ym", async (req, res) => {
     if (DOCFEE_ID) {
       try {
         const dfTabs = await tabsOf(DOCFEE_ID);
-        const dfTab = dfTabs.find((t) => t.title.trim() === year || t.title.includes(year));
+        const dfTab = findYearTab(dfTabs, year);
         if (dfTab) {
           const dg = await read(DOCFEE_ID, dfTab.title, "A1:F600");
           const dfParsed = parseDocFeesMonth(dg, monthIdx);
@@ -957,7 +969,7 @@ app.get("/api/monthly/:ym", async (req, res) => {
     miscIncome = round(miscIncome);
     const otherIncome = round(lateFees + glInterest + vlInterest + miscIncome);
     totalIncome = round(totalIncome);
-    totalExpenses = round(totalExpenses || current?.expenses || 0);
+    totalExpenses = round(Math.max(totalExpenses, current?.expenses || 0));
     const profit = round(totalIncome - totalExpenses);
 
     const yearlyMonths = blocks.map((b) => {
@@ -1061,7 +1073,7 @@ app.post("/api/monthly/entry", async (req, res) => {
 
     const out = await queue(async () => {
       const tabs = await tabsOf(MONTHLY_ACCOUNTS_ID);
-      const tab = tabs.find((t) => t.title.trim() === year || t.title.includes(year));
+      const tab = findYearTab(tabs, year);
       if (!tab) throw E(404, `No tab named "${year}" in the Monthly Accounts workbook.`);
       const [g, f] = await Promise.all([
         read(MONTHLY_ACCOUNTS_ID, tab.title, "A1:E600"),
@@ -1073,7 +1085,7 @@ app.post("/api/monthly/entry", async (req, res) => {
       let docFeeWarning = null;
       if (DOCFEE_ID && income > 0 && /\b(DOCUMENT|HP\s*DOC|DOC\s*CHARGES?)\b/i.test(particulars)) {
         try {
-          const todayIso = new Date().toISOString().slice(0, 10);
+          const todayIso = istTodayIso();
           const rawDate = String(b.docDate || "").trim();
           const docIso = /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
             ? rawDate
@@ -1125,7 +1137,7 @@ app.put("/api/monthly/entry", async (req, res) => {
 
     const out = await queue(async () => {
       const tabs = await tabsOf(MONTHLY_ACCOUNTS_ID);
-      const tab = tabs.find((t) => t.title.trim() === year || t.title.includes(year));
+      const tab = findYearTab(tabs, year);
       if (!tab) throw E(404, `No tab named "${year}" in the Monthly Accounts workbook.`);
       const [g, f] = await Promise.all([
         read(MONTHLY_ACCOUNTS_ID, tab.title, "A1:E600"),
@@ -1167,7 +1179,7 @@ app.delete("/api/monthly/entry", async (req, res) => {
 
     const out = await queue(async () => {
       const tabs = await tabsOf(MONTHLY_ACCOUNTS_ID);
-      const tab = tabs.find((t) => t.title.trim() === year || t.title.includes(year));
+      const tab = findYearTab(tabs, year);
       if (!tab) throw E(404, `No tab named "${year}" in the Monthly Accounts workbook.`);
       const g = await read(MONTHLY_ACCOUNTS_ID, tab.title, "A1:E600");
       const plan = planMonthlyAccountDelete(tab.sheetId, g, monthIdx, { row, particulars });
@@ -1195,7 +1207,7 @@ app.get("/api/latefees/:ym", async (req, res) => {
     const monthIdx = Number(m[2]) - 1;
     const year = m[1];
     const tabs = await tabsOf(LATEFEE_ID);
-    let tab = tabs.find((t) => t.title.trim() === year || t.title.includes(year));
+    let tab = findYearTab(tabs, year);
     if (!tab && tabs.length === 1) tab = tabs[0];
     if (!tab) {
       return res.json({
@@ -1706,6 +1718,12 @@ app.post("/api/settings/backup/import", async (req, res) => {
     });
     res.json({ ok: true, ...out });
   } catch (e) { fail(res, e); }
+});
+
+app.use((err, req, res, next) => {
+  if (!err) return next();
+  const status = Number(err.status || err.statusCode) || 500;
+  res.status(status).json({ error: err.message || "Internal server error" });
 });
 
 const PORT = Number(process.env.PORT) || 4000;
