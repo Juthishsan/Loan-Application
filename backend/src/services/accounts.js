@@ -63,23 +63,44 @@ export function lastBoxRef(g, tabTitle, sameSheet) {
 }
 
 function dailyParticularsBgColor(entry) {
-  const part = String(entry?.particulars || "").trim().toUpperCase();
+  const part = String(entry?.particulars || "").trim().toUpperCase().replace(/\s+/g, " ");
   const received = Number(entry?.received) || 0;
   const paid = Number(entry?.paid) || 0;
 
-  // Match Daily Accounts sheet color conventions:
-  // - DL Received -> Gold (#f1c232)
-  // - DL Paid     -> Cyan Blue (#00ffff)
-  // - Expenses / Paid (non-DL, non-HP) -> Magenta (#ff00ff)
+  // Color rules analyzed from DAILY ACCOUNTS -26 (APRIL..DECEMBER):
+  // 1) DL Received -> Gold (#f1c232)
   if (/\bDL[\s-]*\d+.*\bRECEIVED\b/i.test(part) || (entry?.kind === "dl" && received > 0)) {
     return { red: 0.945, green: 0.761, blue: 0.196 };
   }
+  // 2) DL Paid -> Cyan (#00ffff)
   if (/\bDL[\s-]*\d+.*\bPAID\b/i.test(part) || (entry?.kind === "dl" && paid > 0)) {
     return { red: 0, green: 1, blue: 1 };
   }
+  // 3) Deposit Principal Paid (not Deposit Interest Paid) -> Cyan (#00ffff)
+  if (paid > 0 && /\bDEPOSIT(?:E)?\s+PAID\b/i.test(part) && !/\bINTEREST\b/i.test(part)) {
+    return { red: 0, green: 1, blue: 1 };
+  }
+  // 4) Vehicle Purchase / Add-Service -> Mauve (#c27ba0)
+  if (/\b(VEHICLE\s+PURCHASE|ADD[\s-]*SERVICE)\b/i.test(part)) {
+    return { red: 0.761, green: 0.482, blue: 0.627 };
+  }
+  // 5) Cheetu Cover Amount Deposit (Received) -> Bright Yellow (#ffff00)
+  if (received > 0 && /\bCHEETU\s+COVER.*DEPOSIT/i.test(part)) {
+    return { red: 1, green: 1, blue: 0 };
+  }
+  // 6) Transfer Money Fees / Money Transfer Income -> Google Blue (#4285f4)
+  if (/\b(TRANSFER\s*MONEY|MONEY\s*TRANSFER)\b/i.test(part)) {
+    return { red: 0.259, green: 0.522, blue: 0.957 };
+  }
+  // 7) Deposit Received / Vehicle Sale / Saamy Amount Received -> Bright Green (#00ff00)
+  if (received > 0 && /\b(DEPOSIT(?:E)?\s+RECEIVED|VEHICLE\s+SALE|SAAMY\s+AMOUNT)\b/i.test(part)) {
+    return { red: 0, green: 1, blue: 0 };
+  }
+  // 8) All other Paid / Expenses (Chettu Paid, Rent, Salary, EB, Flower, Deposit Interest Paid, etc.) -> Magenta (#ff00ff)
   if (entry?.kind !== "hp" && paid > 0) {
     return { red: 1, green: 0, blue: 1 };
   }
+  // 9) HP / GL / Other Received -> keep template pale cream (#ffe599)
   return null;
 }
 
