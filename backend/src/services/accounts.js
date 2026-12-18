@@ -62,6 +62,27 @@ export function lastBoxRef(g, tabTitle, sameSheet) {
   return sameSheet ? `=${ref}` : `='${tabTitle}'!${ref}`;
 }
 
+function dailyParticularsBgColor(entry) {
+  const part = String(entry?.particulars || "").trim().toUpperCase();
+  const received = Number(entry?.received) || 0;
+  const paid = Number(entry?.paid) || 0;
+
+  // Match Daily Accounts sheet color conventions:
+  // - DL Received -> Gold (#f1c232)
+  // - DL Paid     -> Cyan Blue (#00ffff)
+  // - Expenses / Paid (non-DL, non-HP) -> Magenta (#ff00ff)
+  if (/\bDL[\s-]*\d+.*\bRECEIVED\b/i.test(part) || (entry?.kind === "dl" && received > 0)) {
+    return { red: 0.945, green: 0.761, blue: 0.196 };
+  }
+  if (/\bDL[\s-]*\d+.*\bPAID\b/i.test(part) || (entry?.kind === "dl" && paid > 0)) {
+    return { red: 0, green: 1, blue: 1 };
+  }
+  if (entry?.kind !== "hp" && paid > 0) {
+    return { red: 1, green: 0, blue: 1 };
+  }
+  return null;
+}
+
 /**
  * Plan the writes for one entry on one day.
  * ctx = { sheetId, rowCount, tplSheetId }.  entry = { kind: "hp"|"other", particulars, received, paid }
@@ -106,6 +127,16 @@ export async function planEntry(ctx, g, iso, entry, getPrevBox) {
   }
   if (entry.kind === "hp") reqs.push(cellReq(sheetId, row, 0, { type: "num", value: b.maxSno + 1 }));
   reqs.push(cellReq(sheetId, row, 1, { type: "str", value: entry.particulars }));
+  const bg = dailyParticularsBgColor(entry);
+  if (bg) {
+    reqs.push({
+      repeatCell: {
+        range: { sheetId, startRowIndex: row, endRowIndex: row + 1, startColumnIndex: 1, endColumnIndex: 2 },
+        cell: { userEnteredFormat: { backgroundColor: bg } },
+        fields: "userEnteredFormat.backgroundColor",
+      },
+    });
+  }
   if (entry.received > 0) reqs.push(cellReq(sheetId, row, 2, { type: "num", value: entry.received }));
   if (entry.paid > 0) reqs.push(cellReq(sheetId, row, 3, { type: "num", value: entry.paid }));
   // "(-)" row = paid total, kept as a formula so BOX AMOUNT is always right
