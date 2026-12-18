@@ -1,4 +1,4 @@
-# SKMT Finance App · சிவகிரி
+# SKMT Finance App
 
 Hire Purchase (HP), Daily Loan (DL), Daily Cash Book, Monthly Asal & Vatti, and Late Fees management system backed by Google Sheets.
 

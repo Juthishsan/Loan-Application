@@ -34,7 +34,7 @@ const TABS = [
   {
     id: "daily",
     path: "/daily",
-    label: "Daily Book",
+    label: "Daily Accounts",
     icon: (
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
@@ -274,7 +274,6 @@ export default function Shell() {
             <div className="brand-info">
               <div className="brand-title">
                 <span>SKMT FINANCE</span>
-                <span className="brand-badge" lang="ta">சிவகிரி</span>
               </div>
               <div className="brand-sub">Finance &amp; Loan Portal</div>
             </div>

@@ -295,7 +295,7 @@ async function sendOtpEmail({ to, name, code }) {
     text: `Hello ${displayName},\n\nYour 6-digit password reset OTP for SKMT Finance is: ${code}\n\nThis code is valid for 5 minutes. If you did not request this, please ignore this email.`,
     html: `
       <div style="font-family:Segoe UI,Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px;background:#f8fafc;border-radius:14px;border:1px solid #e2e8f0;">
-        <h2 style="margin:0 0 8px;color:#0f172a;font-size:20px;">SKMT Finance · சிவகிரி</h2>
+        <h2 style="margin:0 0 8px;color:#0f172a;font-size:20px;">SKMT Finance</h2>
         <p style="margin:0 0 18px;color:#475569;font-size:14px;">Hello <b>${escapeHtml(displayName)}</b>, use the 6-digit verification code below to reset your password:</p>
         <div style="background:#0f172a;color:#fbbf24;font-family:monospace;font-size:30px;font-weight:800;letter-spacing:8px;text-align:center;padding:16px;border-radius:10px;margin:16px 0;">
           ${code}

@@ -312,7 +312,7 @@ export default function Login({ configured, initialMessage, onSuccess }) {
           <img src="/skmt-logo.png" alt="SKMT Official Logo" className="official-logo-badge auth-logo-badge" />
           <div className="auth-single-brand-text">
             <div className="auth-m-title">
-              SKMT FINANCE <span className="brand-badge" lang="ta">சிவகிரி</span>
+              SKMT FINANCE
             </div>
             <div className="auth-m-sub">Cars, Autos &amp; Finance Portal</div>
           </div>
