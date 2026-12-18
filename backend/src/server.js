@@ -6,12 +6,12 @@ dotenv.config({ path: new URL("../.env", import.meta.url) });
 import express from "express";
 import cors from "cors";
 import { google } from "googleapis";
-import { parseCustomer, buildCells, buildEditCells, parseDMY, num } from "./services/sheetmap.js";
+import { parseCustomer, buildCells, buildEditCells, parseDMY, num, norm } from "./services/sheetmap.js";
 import { cellReq, parseMonth, monthlySummary, monthlyRequests, hpClearRequests, monthlyRemoveRequests } from "./services/books.js";
 import { lateFee, parseLate, lateRequests, lateRemoveRequests, lateSummary } from "./services/latefees.js";
 import { MONTHS, parseBlocks, summary, planEntry, planBag, planDelete, planDlDelete, lastBoxRef, collectDailyParticularsStats } from "./services/accounts.js";
 import { parseDlInput, findDlBlocks, parseDlCustomer, buildDlTransactionReqs, buildDlEditReqs, buildDlUndoReqs, parseDlInterest, dlInterestRequests, dlInterestRemoveRequests } from "./services/dlmap.js";
-import { parseMonthlyAccountsYear, planMonthlyAccountEntry } from "./services/monthlyaccounts.js";
+import { parseMonthlyAccountsYear, planMonthlyAccountEntry, planMonthlyAccountAdjust, classifyDailyForMonthly } from "./services/monthlyaccounts.js";
 import { addAuditLog, getAuditSnapshot, revokeSession, revokeOtherSessions } from "./services/audit.js";
 import { collectBackupTargets, exportFullBackupZip, previewBackupZip, restoreBackupZip } from "./services/backup.js";
 import { registerAuthRoutes, requireAuth } from "./middleware/auth.js";
@@ -286,6 +286,28 @@ async function recordMonthly(iso, asal, vatti) {
   return { row: plan.row };
 }
 
+/* ---------- MONTHLY ACCOUNTS AUTO-SYNC ---------- */
+async function syncMonthlyAccount(iso, { particulars, incomeDelta = 0, expensesDelta = 0 }) {
+  if (!MONTHLY_ACCOUNTS_ID || (!incomeDelta && !expensesDelta)) return false;
+  const year = iso.slice(0, 4);
+  const monthIdx = Number(iso.slice(5, 7)) - 1;
+  const tabs = await tabsOf(MONTHLY_ACCOUNTS_ID);
+  const tab = tabs.find((t) => t.title.trim() === year || t.title.includes(year));
+  if (!tab) return false;
+  const [g, f] = await Promise.all([
+    read(MONTHLY_ACCOUNTS_ID, tab.title, "A1:E600"),
+    read(MONTHLY_ACCOUNTS_ID, tab.title, "A1:E600", "FORMULA"),
+  ]);
+  const plan = planMonthlyAccountAdjust(tab.sheetId, g, f, monthIdx, {
+    particulars,
+    incomeDelta,
+    expensesDelta,
+  });
+  if (!plan) return false;
+  await send(MONTHLY_ACCOUNTS_ID, plan.requests);
+  return true;
+}
+
 /* ---------- LATE FEES SHEET ---------- */
 async function recordLate(rec) {
   const year = rec.date.slice(0, 4);
@@ -374,8 +396,14 @@ app.post("/api/payments", async (req, res) => {
         catch (e) { console.error("monthly:", e.message); warnings.push("Asal & vatti sheet: " + e.message); }
       }
       if (LATEFEE_ID && p.cc > 0) {
-        try { await recordLate({ hp: Number(String(c.hpNo || hpNum(b.hpNo)).replace(/\D/g, "")), bill: p.receiptNo, date: p.date, days: late.days, amount: p.cc }); }
+        try { await recordLate({ hp: Number(hpCode), bill: p.receiptNo, date: p.date, days: late.days, amount: p.cc }); }
         catch (e) { console.error("late fee:", e.message); warnings.push("Late fees sheet: " + e.message); }
+      }
+      if (MONTHLY_ACCOUNTS_ID) {
+        try {
+          if (p.interest > 0) await syncMonthlyAccount(p.date, { particulars: "INTEREST", incomeDelta: p.interest });
+          if (p.cc > 0) await syncMonthlyAccount(p.date, { particulars: "LATE FEES", incomeDelta: p.cc });
+        } catch (e) { console.error("monthly accounts:", e.message); warnings.push("Monthly accounts: " + e.message); }
       }
       console.log(`Saved HP ${c.hpNo} receipt ${p.receiptNo} at row ${c.next.row}, late ${late.days} days, C.C. ${p.cc}`);
       addAuditLog({
@@ -452,6 +480,10 @@ app.delete("/api/payments/:hp/:rno", async (req, res) => {
         await step("Daily accounts", DAILY_ID, () => removeDaily(iso, hp, rno));
         await step("Asal & vatti sheet", MONTHLY_ID, () => removeMonthly(iso, principal, interest + (CC_TO_VATTI ? cc : 0)));
         await step("Late fees sheet", LATEFEE_ID && cc > 0, () => removeLate(iso, rno));
+        if (MONTHLY_ACCOUNTS_ID) {
+          if (interest > 0) await step("Monthly accounts (HP Interest)", true, () => syncMonthlyAccount(iso, { particulars: "INTEREST", incomeDelta: -interest }));
+          if (cc > 0) await step("Monthly accounts (Late Fees)", true, () => syncMonthlyAccount(iso, { particulars: "LATE FEES", incomeDelta: -cc }));
+        }
       }
       console.log(`Deleted HP ${hp} receipt ${rno}`);
       addAuditLog({
@@ -557,6 +589,22 @@ app.put("/api/payments/:hp/:row", async (req, res) => {
         } catch (e) {
           console.error("edit late fee:", e.message);
           warnings.push("Late fees sheet: " + e.message);
+        }
+      }
+
+      if (MONTHLY_ACCOUNTS_ID) {
+        try {
+          if (oldIso !== newDate || oldInterest !== newInterest) {
+            if (oldIso && oldInterest > 0) await syncMonthlyAccount(oldIso, { particulars: "INTEREST", incomeDelta: -oldInterest });
+            if (newInterest > 0) await syncMonthlyAccount(newDate, { particulars: "INTEREST", incomeDelta: newInterest });
+          }
+          if (oldIso !== newDate || oldCc !== newCc) {
+            if (oldIso && oldCc > 0) await syncMonthlyAccount(oldIso, { particulars: "LATE FEES", incomeDelta: -oldCc });
+            if (newCc > 0) await syncMonthlyAccount(newDate, { particulars: "LATE FEES", incomeDelta: newCc });
+          }
+        } catch (e) {
+          console.error("edit monthly accounts:", e.message);
+          warnings.push("Monthly accounts: " + e.message);
         }
       }
 
@@ -688,7 +736,22 @@ app.post("/api/daily", async (req, res) => {
     const received = Number(b.received) || 0, paid = Number(b.paid) || 0, particulars = String(b.particulars || "").trim().toUpperCase();
     if (!particulars) throw E(400, "Enter the particulars");
     if ((received > 0) === (paid > 0)) throw E(400, "Enter either a received or a paid amount");
-    const saved = await queue(() => recordDaily(iso, { kind: "other", particulars, received, paid }));
+    const saved = await queue(async () => {
+      const r = await recordDaily(iso, { kind: "other", particulars, received, paid });
+      const monthlyItem = classifyDailyForMonthly(particulars, received, paid);
+      if (monthlyItem && MONTHLY_ACCOUNTS_ID) {
+        try {
+          await syncMonthlyAccount(iso, {
+            particulars: monthlyItem.particulars,
+            incomeDelta: monthlyItem.income,
+            expensesDelta: monthlyItem.expenses,
+          });
+        } catch (e) {
+          console.error("daily -> monthly accounts:", e.message);
+        }
+      }
+      return r;
+    });
     dailySugCache.at = 0;
     addAuditLog({
       action: "DAILY_ENTRY",
@@ -735,45 +798,184 @@ app.get("/api/monthly/:ym", async (req, res) => {
 
     const g = await read(MONTHLY_ACCOUNTS_ID, tab.title, "A1:E600");
     const blocks = parseMonthlyAccountsYear(g);
-    const current = blocks.find((b) => b.monthIdx === monthIdx) || null;
+    let current = blocks.find((b) => b.monthIdx === monthIdx) || null;
 
-    const yearlyMonths = blocks.map((b) => ({
-      monthIdx: b.monthIdx,
-      month: b.month,
-      title: b.title,
-      hpInterest: b.hpInterest,
-      dlInterest: b.dlInterest,
-      glInterest: b.glInterest,
-      vlInterest: b.vlInterest,
-      documentIncome: b.documentIncome,
-      lateFees: b.lateFees,
-      otherIncome: b.otherIncome,
-      totalIncome: b.totalIncome,
-      expenses: b.expenses,
-      profit: b.profit,
-    }));
+    // Reconcile with live source sheets (Asal & Vatti, DL Interest, Late Fees, Daily Book)
+    // so previous entries made before Monthly Accounts auto-sync are always included without double-counting.
+    const round = (n) => Math.round(n * 100) / 100;
+    const monthPrefix = `${year}-${String(monthIdx + 1).padStart(2, "0")}-`;
+
+    let liveHpVatti = 0;
+    if (MONTHLY_ID) {
+      try {
+        const mTab = await monthlyTab(year);
+        const mg = await read(MONTHLY_ID, mTab.title, "A1:H800");
+        const ms = monthlySummary(parseMonth(mg, monthIdx, null));
+        liveHpVatti = ms.totals.vatti || 0;
+      } catch {}
+    }
+
+    let liveDlInterest = 0;
+    if (DL_INTEREST_ID) {
+      try {
+        const dTab = await dlInterestTab(year);
+        const dg = await read(DL_INTEREST_ID, dTab.title, "A1:P800");
+        const db = parseDlInterest(dg, monthIdx);
+        for (const r of db.rows) liveDlInterest += num(dg[r.r]?.[db.cols.total]);
+        liveDlInterest = round(liveDlInterest);
+      } catch {}
+    }
+
+    let liveLateFees = 0;
+    if (LATEFEE_ID) {
+      try {
+        const lfTabs = await tabsOf(LATEFEE_ID);
+        const lfTab = lfTabs.find((t) => t.title.trim() === year || t.title.includes(year));
+        if (lfTab) {
+          const lg = await read(LATEFEE_ID, lfTab.title, "A1:H600");
+          const lb = parseLate(lg, monthIdx, false);
+          if (lb) liveLateFees = lateSummary(lg, lb, monthIdx).totals.amount || 0;
+        }
+      } catch {}
+    }
+
+    const dailyMap = new Map(); // norm(part) -> { particulars, income, expenses }
+    if (DAILY_ID) {
+      try {
+        const dTabs = await tabsOf(DAILY_ID);
+        const monthNames = monthName === "FEBRUARY" ? ["FEBRUARY", "FEBUARY"] : [monthName];
+        const dTab = dTabs.find((t) => monthNames.includes(norm(t.title)));
+        if (dTab) {
+          const dg = await readMonth(dTab.title);
+          for (const b of parseBlocks(dg)) {
+            if (!b.iso || !b.iso.startsWith(monthPrefix)) continue;
+            for (const r of b.rows) {
+              const cls = classifyDailyForMonthly(r.particulars, r.received, r.paid);
+              if (!cls) continue;
+              const k = norm(cls.particulars);
+              const prev = dailyMap.get(k) || { particulars: cls.particulars, income: 0, expenses: 0 };
+              prev.income = round(prev.income + cls.income);
+              prev.expenses = round(prev.expenses + cls.expenses);
+              dailyMap.set(k, prev);
+            }
+          }
+        }
+      } catch {}
+    }
+
+    // Merge source-sheet totals into current month's items using Math.max
+    const mergedItems = (current?.items || []).map((it) => ({ ...it }));
+    const upsertMax = (particulars, inc, exp) => {
+      const k = norm(particulars);
+      const hit = mergedItems.find((x) => norm(x.particulars) === k);
+      if (hit) {
+        if (inc > hit.income) hit.income = inc;
+        if (exp > hit.expenses) hit.expenses = exp;
+      } else if (inc > 0 || exp > 0) {
+        mergedItems.push({ particulars, income: inc, expenses: exp });
+      }
+    };
+
+    if (liveHpVatti > 0) upsertMax("INTEREST", liveHpVatti, 0);
+    if (liveDlInterest > 0) upsertMax("DL INTEREST", liveDlInterest, 0);
+    if (liveLateFees > 0) upsertMax("LATE FEES", liveLateFees, 0);
+    for (const dItem of dailyMap.values()) {
+      upsertMax(dItem.particulars, dItem.income, dItem.expenses);
+    }
+
+    let hpInterest = 0;
+    let dlInterest = 0;
+    let glInterest = 0;
+    let vlInterest = 0;
+    let documentIncome = 0;
+    let lateFees = 0;
+    let miscIncome = 0;
+    let totalIncome = 0;
+    let totalExpenses = 0;
+
+    for (const it of mergedItems) {
+      const k = norm(it.particulars);
+      if (k === "INTEREST") hpInterest += it.income;
+      else if (k === "DLINTEREST") dlInterest += it.income;
+      else if (k === "GLINTEREST") glInterest += it.income;
+      else if (k === "VLINTEREST" || k === "VLPROFIT") vlInterest += it.income;
+      else if (k === "DOCUMENT") documentIncome += it.income;
+      else if (k === "LATEFEES") lateFees += it.income;
+      else if (it.income > 0) miscIncome += it.income;
+      totalIncome += it.income;
+      totalExpenses += it.expenses;
+    }
+
+    hpInterest = round(hpInterest);
+    dlInterest = round(dlInterest);
+    glInterest = round(glInterest);
+    vlInterest = round(vlInterest);
+    documentIncome = round(documentIncome);
+    lateFees = round(lateFees);
+    miscIncome = round(miscIncome);
+    const otherIncome = round(lateFees + glInterest + vlInterest + miscIncome);
+    totalIncome = round(totalIncome);
+    totalExpenses = round(totalExpenses || current?.expenses || 0);
+    const profit = round(totalIncome - totalExpenses);
+
+    const yearlyMonths = blocks.map((b) => {
+      if (b.monthIdx !== monthIdx) {
+        return {
+          monthIdx: b.monthIdx,
+          month: b.month,
+          title: b.title,
+          hpInterest: b.hpInterest,
+          dlInterest: b.dlInterest,
+          glInterest: b.glInterest,
+          vlInterest: b.vlInterest,
+          documentIncome: b.documentIncome,
+          lateFees: b.lateFees,
+          otherIncome: b.otherIncome,
+          totalIncome: b.totalIncome,
+          expenses: b.expenses,
+          profit: b.profit,
+        };
+      }
+      return {
+        monthIdx: b.monthIdx,
+        month: b.month,
+        title: b.title,
+        hpInterest,
+        dlInterest,
+        glInterest,
+        vlInterest,
+        documentIncome,
+        lateFees,
+        otherIncome,
+        totalIncome,
+        expenses: totalExpenses,
+        profit,
+      };
+    });
+
+    const hasAnyData = Boolean(current) || mergedItems.length > 0;
 
     res.json({
       month: monthName,
       year,
-      summary: current
+      summary: hasAnyData
         ? {
             exists: true,
-            title: current.title,
-            hpInterest: current.hpInterest,
-            dlInterest: current.dlInterest,
-            glInterest: current.glInterest,
-            vlInterest: current.vlInterest,
-            documentIncome: current.documentIncome,
-            lateFees: current.lateFees,
-            miscIncome: current.miscIncome,
-            otherIncome: current.otherIncome,
-            totalIncome: current.totalIncome,
-            expenses: current.expenses,
-            profit: current.profit,
-            coverKaasu: current.coverKaasu,
-            finalProfit: current.finalProfit,
-            items: current.items,
+            title: current?.title || `${monthName} ${year}`,
+            hpInterest,
+            dlInterest,
+            glInterest,
+            vlInterest,
+            documentIncome,
+            lateFees,
+            miscIncome,
+            otherIncome,
+            totalIncome,
+            expenses: totalExpenses,
+            profit,
+            coverKaasu: current?.coverKaasu || 0,
+            finalProfit: current?.finalProfit ?? null,
+            items: mergedItems,
           }
         : {
             exists: false,
@@ -1048,6 +1250,14 @@ app.post("/api/dl/transactions", async (req, res) => {
           warnings.push("DL Interest sheet: " + e.message);
         }
       }
+      if (MONTHLY_ACCOUNTS_ID && hasClose && interest > 0) {
+        try {
+          await syncMonthlyAccount(dateIso, { particulars: "DL INTEREST", incomeDelta: interest });
+        } catch (e) {
+          console.error("DL -> monthly accounts:", e.message);
+          warnings.push("Monthly accounts (DL Interest): " + e.message);
+        }
+      }
 
       const activeBalanceAfter = Math.round((dl.activeBalance - (hasClose ? closeEntry.amount : 0) + returnAmount) * 100) / 100;
       console.log(`Saved DL-${dl.dlLabel}: closed=${hasClose ? totalReceived : 0}, issued=${returnAmount}`);
@@ -1106,6 +1316,9 @@ app.delete("/api/dl/:dl/latest", async (req, res) => {
         else {
           await step("Daily accounts (Received)", DAILY_ID && recTotal > 0, () => removeDlDaily(iso, dl.dlLabel, "RECEIVED", recTotal));
           await step("DL Interest sheet", DL_INTEREST_ID && last.interest > 0, () => removeDlInterest(iso, dl.dlLabel, dl.oldDl, last.interest));
+          if (MONTHLY_ACCOUNTS_ID && last.interest > 0) {
+            await step("Monthly accounts (DL Interest)", true, () => syncMonthlyAccount(iso, { particulars: "DL INTEREST", incomeDelta: -last.interest }));
+          }
         }
       }
 
@@ -1210,6 +1423,15 @@ app.put("/api/dl/:dl/:row", async (req, res) => {
         } catch (e) {
           console.error("edit DL interest:", e.message);
           warnings.push("DL Interest sheet: " + e.message);
+        }
+      }
+      if (MONTHLY_ACCOUNTS_ID && (oldClosedIso !== newClosedIso || oldInterest !== newInterest)) {
+        try {
+          if (oldClosedIso && oldInterest > 0) await syncMonthlyAccount(oldClosedIso, { particulars: "DL INTEREST", incomeDelta: -oldInterest });
+          if (newClosedIso && newInterest > 0) await syncMonthlyAccount(newClosedIso, { particulars: "DL INTEREST", incomeDelta: newInterest });
+        } catch (e) {
+          console.error("edit DL -> monthly accounts:", e.message);
+          warnings.push("Monthly accounts (DL Interest): " + e.message);
         }
       }
 

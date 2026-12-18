@@ -245,3 +245,102 @@ export function planMonthlyAccountEntry(sheetId, g, f, monthIdx, entry) {
 
   return { requests: reqs, row: writeRow + 1, action: "added" };
 }
+
+/**
+ * Adjust an existing Monthly Accounts row by a signed delta (used for Edit / Delete undo).
+ * If delta > 0, delegates to planMonthlyAccountEntry; if delta < 0, subtracts down to 0.
+ */
+export function planMonthlyAccountAdjust(sheetId, g, f, monthIdx, { particulars, incomeDelta = 0, expensesDelta = 0 }) {
+  if (incomeDelta > 0 || expensesDelta > 0) {
+    return planMonthlyAccountEntry(sheetId, g, f, monthIdx, {
+      particulars,
+      income: Math.max(0, incomeDelta),
+      expenses: Math.max(0, expensesDelta),
+    });
+  }
+
+  const delta = incomeDelta < 0 ? incomeDelta : expensesDelta;
+  const targetCol = incomeDelta < 0 ? 2 : 3;
+  if (delta >= 0) return null;
+
+  let targetHeader = -1;
+  let minusRow = -1;
+  let totalRow = -1;
+  for (let r = 0; r + 1 < g.length; r++) {
+    if (norm(T(g, r + 1, 0)) !== "MONTH" || norm(T(g, r + 1, 1)) !== "PARTICULARS") continue;
+    const idx = matchMonthTitle(T(g, r, 0)) >= 0
+      ? matchMonthTitle(T(g, r, 0))
+      : matchMonthTitle(T(g, r + 2, 0));
+    if (idx !== monthIdx) continue;
+    targetHeader = r + 1;
+    for (let k = targetHeader + 1; k < Math.min(g.length, targetHeader + 60); k++) {
+      if (k > targetHeader + 1 && norm(T(g, k, 0)) === "MONTH" && norm(T(g, k, 1)) === "PARTICULARS") break;
+      if (T(g, k, 1) === "(-)") minusRow = k;
+      if (norm(T(g, k, 0)) === "TOTAL") { totalRow = k; break; }
+    }
+    break;
+  }
+  if (targetHeader < 0) return null;
+  const subRow = minusRow > targetHeader + 1 ? minusRow - 1 : totalRow > targetHeader + 1 ? totalRow - 1 : -1;
+  if (subRow <= targetHeader) return null;
+
+  const wantNorm = norm(particulars);
+  for (let k = targetHeader + 1; k < subRow; k++) {
+    if (norm(T(g, k, 1)) === wantNorm) {
+      const curVal = num(T(g, k, targetCol));
+      const nextVal = round(Math.max(0, curVal + delta));
+      const curFormula = String(f[k]?.[targetCol] ?? "").trim();
+      const cellVal = isFormula(curFormula) && nextVal > 0
+        ? { type: "formula", value: `${curFormula}${delta}` }
+        : { type: "num", value: nextVal };
+      return { requests: [cellReq(sheetId, k, targetCol, cellVal)], row: k + 1, action: "adjusted" };
+    }
+  }
+  return null;
+}
+
+/**
+ * Classify a Daily Book manual entry to decide whether it should auto-sync to Monthly Accounts.
+ * Only true company incomes (GL/VL Interest, Document, Late Fees, etc.) and true company expenses
+ * (Rent, Salary, Flower, EB Bill, Taxes, Cover Amount, etc.) are synced—never loan/bank payouts.
+ */
+export function classifyDailyForMonthly(particulars, received, paid) {
+  const part = String(particulars || "").trim().toUpperCase().replace(/\s+/g, " ");
+  if (!part) return null;
+  if (/^(HP|DL|GL|VL|ODL)[\s-]*\d/i.test(part)) return null;
+  if (/^AMOUNT\b/i.test(part)) return null;
+
+  if (received > 0) {
+    if (/\bGL[\s-]*(?:INTEREST|INT)\b/i.test(part)) {
+      return { particulars: part === "GL INT" || part === "GL-INTEREST" ? "GL INTEREST" : part, income: received, expenses: 0 };
+    }
+    if (/\bVL[\s-]*(?:INTEREST|INT|PROFIT)\b/i.test(part)) {
+      return { particulars: part === "VL INT" || part === "VL-INTEREST" ? "VL INTEREST" : part, income: received, expenses: 0 };
+    }
+    if (/\b(DOCUMENT|HP\s*DOC(?:UMENT)?|DOC\s*CHARGES?)\b/i.test(part)) {
+      return { particulars: "DOCUMENT", income: received, expenses: 0 };
+    }
+    if (/\b(GL\s*DOCUMENT|LATE\s*FEES|MONEY\s*TRANSFER|DL\s*INTEREST)\b/i.test(part)) {
+      return { particulars: part, income: received, expenses: 0 };
+    }
+    if (
+      !/\b(BANK|A\/?C|DEPOSIT|LOAN|CHEETU|CHETTU|ADVANCE)\b/i.test(part) &&
+      /\b(INCOME|PROFIT|COMMISSION|RENT\s*(?:RECEIVED|INCOME))\b/i.test(part)
+    ) {
+      return { particulars: part, income: received, expenses: 0 };
+    }
+    return null;
+  }
+
+  if (paid > 0) {
+    if (/\b(LOAN|BANK\s*A\/?C|A\/?C\s*DEPOSIT|DEPOSIT\s*RETURN)\b/i.test(part)) {
+      return null;
+    }
+    if (/\b(RENT|SALARY|EB[\s-]*BILL|CURRENT\s*BILL|FLOWER|WATER|TEA|PETROL|DIESEL|RECHARGE|DEPOSIT\s*INTEREST|COVER\s*AMOUNT|STATIONERY|STATIONARY|STAMP|CLEANING|DONATION|BONUS|INCOME\s*TAX|TAX|CALENDER|CALENDAR|BILL\s*BOOK|POOJA|POOJAI|GREASE|CCTV|BANK\s*CHARGES|LABOUR|MAINTENANCE|REPAIR|EXPENSE|EXPENSES|EXPS)\b/i.test(part)) {
+      return { particulars: part, income: 0, expenses: paid };
+    }
+    return null;
+  }
+
+  return null;
+}

@@ -96,6 +96,7 @@ export default function Settings() {
   // Audit filter
   const [logFilter, setLogFilter] = useState("ALL");
   const [logSearch, setLogSearch] = useState("");
+  const [showAllLogs, setShowAllLogs] = useState(false);
 
   // Backup export / import state
   const [exporting, setExporting] = useState(false);
@@ -580,7 +581,7 @@ export default function Settings() {
                   </td>
                 </tr>
               ) : (
-                logs.map((l) => (
+                (showAllLogs ? logs : logs.slice(0, 5)).map((l) => (
                   <tr key={l.id} className="data-row">
                     <td className="mono" style={{ fontSize: 12, whiteSpace: "nowrap" }}>{fmtTime(l.timestamp)}</td>
                     <td><span className="rno-badge mono">{l.action}</span></td>
@@ -600,6 +601,16 @@ export default function Settings() {
             </tbody>
           </table>
         </div>
+        {logs.length > 5 && (
+          <button
+            type="button"
+            className="btn-show-all-rows"
+            style={{ marginTop: 12 }}
+            onClick={() => setShowAllLogs(!showAllLogs)}
+          >
+            {showAllLogs ? "Show recent 5 logs only" : `Show all ${logs.length} logs`}
+          </button>
+        )}
       </div>
     </div>
   );
